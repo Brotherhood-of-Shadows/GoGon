@@ -205,3 +205,31 @@ test('multi-item documents without the exact Item/Equipped Details comparison st
         `<html><body><div>${heading('Item Details')}${requestedTip}${heading('Equipped Details')}${equippedTip}</div></body></html>`,
     ]) assert.throws(() => parseItemTooltip(body, 17070), error => error.code === 'multiple_item_tables', body.slice(0, 120));
 });
+
+const grid = readFileSync('tests/catalog-sync/fixtures/item-tooltip-comparison-grid.html', 'utf8');
+// The live 17119 shape: the requested item itself holds the grids. Forge level exists only on equipped copies.
+const gridRequested = grid.replace('Item Details', 'x').replace('Equipped Details', 'Item Details').replace('>x<', '>Equipped Details<')
+    .replace(/<tr>\s*<td class="item-tip-label">Upgrade Level<\/td>.*?<\/tr>/, '');
+
+test('owner comparison with enhancement grids in the equipped item still yields only the requested item', () => {
+    assert.deepEqual(parseItemTooltip(grid, 17070), parseItemTooltip(epic, 17070));
+});
+
+test('a requested item with enhancement grids keeps every pair, and set bonuses stay out of its own stats', () => {
+    const { record } = parseItemTooltip(gridRequested, 17119);
+    assert.equal(record.name, 'Colossal Crab Pincer');
+    assert.deepEqual(record.stats, { type: 'Weapon', attack: 7988, defense: 3878, level: 5150 });
+    assert.deepEqual(record.enhancements, ['Piercing Strike', 'Reinforced Armor', 'Critical Hit', 'Nullify', 'Protection', 'Protect Gold', 'Dodge', 'Disarm', 'Sustain', 'Fury Caster']
+        .map(name => ({ name, value: 40 })));
+    assert.deepEqual(record.details.setPieces, ['Colossal Crab Armor', 'Colossal Crab Pincer']);
+    const set = record.details.tooltipSections.find(section => section.heading === 'Set Details (2/2)').entries;
+    assert.equal(set.length, 13, 'two bonuses and eleven enhancements; no blank pair or merged text');
+    assert.deepEqual(set.at(-1), { label: 'Fury Caster', value: '+30' });
+    assert.ok(set.every(entry => entry.label && entry.value));
+});
+
+test('incomplete grid pairs and grids holding another table fail closed', () => {
+    const cell = '<td class="item-tip-label">Reinforced Armor</td>';
+    assert.throws(() => parseItemTooltip(gridRequested.replace(cell, '<td class="item-tip-label"></td>'), 17119), error => error.code === 'item_row_invalid');
+    assert.throws(() => parseItemTooltip(gridRequested.replace(cell, '<td class="item-tip-label"><table><tr><td>x</td></tr></table></td>'), 17119), error => error.code === 'nested_item_tables');
+});

@@ -252,6 +252,8 @@ came from, and every change it makes to the tables Discord reads can be rolled b
   types come back as one table holding an `Item Details` section (the requested item) and an
   `Equipped Details` section (the character's equipped item of that slot). Discovery reads the
   `Item Details` item and ignores the equipped one; other item types are never compared.
+  Long enhancement lists arrive as a two-column table nested inside the item's own table; both
+  columns are read. A nested table with its own item header is still rejected.
   Identical repeated copies are accepted as one; any other multi-item layout is rejected rather
   than guessed. The latest unrecognized response is saved, with scripts, forms, links and
   non-layout attributes removed, as an owner-only file in the private debug volume:

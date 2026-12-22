@@ -33,12 +33,15 @@ function describeTables($, tables) {
 
 // One top-level tooltip table, or several byte-identical copies of it once whitespace is
 // collapsed. Distinct or nested tables stay rejected: choosing one could announce a different
-// item under the requested ID. The one exception is the game's equipped-item comparison below.
+// item under the requested ID. Exceptions: an item's own two-column enhancement grids (nested,
+// headerless, one level deep) and the game's equipped-item comparison below.
 function singleItemTable($) {
-    const tables = $('table.item-tip');
+    const all = $('table.item-tip');
+    const nested = all.filter((_, element) => $(element).parents('table.item-tip').length > 0);
+    if (nested.filter((_, element) => $(element).parents('table.item-tip').length > 1 || $(element).find('table, .item-tip-header, .item-tip-name, .item-tip-type').length > 0).length)
+        throw new ItemTooltipError('Nested item tables.', 'nested_item_tables', describeTables($, all));
+    const tables = all.not(nested);
     if (tables.length <= 1) return tables;
-    if (tables.filter((_, element) => $(element).parents('table.item-tip').length > 0).length)
-        throw new ItemTooltipError('Nested item tables.', 'nested_item_tables', describeTables($, tables));
     const copies = new Set(tables.toArray().map(element => clean($.html(element)).replace(/>\s+</g, '><')));
     if (copies.size === 1) return tables.first();
     const requested = comparisonRequestedTable($, tables);
@@ -185,42 +188,48 @@ export function parseItemTooltip(html, id) {
             section = { heading, entries: [] };
             record.details.tooltipSections.push(section);
         }
-        const piece = clean(cells.filter('.item-tip-muted').text());
+        // Missing set pieces are muted; ones the account has equipped are green.
+        const piece = clean(cells.filter('.item-tip-muted').add(cells.children('font[color="#00FF00" i]')).text());
         if (piece && /^Set Details/i.test(section?.heading ?? '')) {
             if (pieces.length >= 200 || piece.length > 191) throw new ItemTooltipError();
             pieces.push(piece);
         }
-        const label = clean(cells.filter('.item-tip-label').text());
-        const value = clean(cells.filter('.item-tip-value').text());
-        if (!label) {
-            const text = clean(cells.not('.item-tip-section').text());
+        // A grid row holds two label/value pairs; an odd count leaves the last pair blank.
+        const pairs = cells.filter('.item-tip-label').toArray()
+            .map(cell => ({ label: clean($(cell).text()), value: clean($(cell).next('.item-tip-value').text()) }))
+            .filter(pair => pair.label || pair.value);
+        if (!pairs.some(pair => pair.label)) {
+            // A grid's own rows are visited separately, so its text is excluded from the enclosing row.
+            const text = clean(cells.not('.item-tip-section').clone().find('table').remove().end().text());
             if (text && section && !(piece && /^Set Details/i.test(section.heading))) {
                 if (text.length > 8192 || section.entries.length >= 100) throw new ItemTooltipError();
                 section.entries.push({ text });
             }
             continue;
         }
-        if (!value || label.length > 191 || value.length > 512 || (section?.entries.length ?? 0) >= 100) throw new ItemTooltipError('Invalid item row.', 'item_row_invalid');
-        section?.entries.push({ label, value });
-        if (!section) {
-            record.details.otherFields ??= [];
-            if (record.details.otherFields.length >= 100) throw new ItemTooltipError();
-            record.details.otherFields.push({ label, value });
-        }
-        const field = itemStatField(label);
-        if (field === 'type' && value.length <= 64) record.stats.type = parseItemType(value).type;
-        else if (field && (!section || /^Bonuses$/i.test(section.heading) || field === 'level')) {
-            const number = numeric(value);
-            if (!Number.isSafeInteger(number)) throw new ItemTooltipError();
-            record.stats[field] = number;
-        } else if (/^Enhancements$/i.test(section?.heading ?? '')) {
-            const number = numeric(value);
-            if (record.enhancements.length >= 64 || number < 0 || number > 100000) throw new ItemTooltipError();
-            record.enhancements.push({ name: label, value: number });
-        } else if (/^Durability$/i.test(label)) {
-            const durability = value.match(/^(\d+)\s*\/\s*(\d+)$/);
-            if (!durability || !durability.slice(1).every(part => Number.isSafeInteger(Number(part))) || Number(durability[1]) > Number(durability[2])) throw new ItemTooltipError('Invalid item durability.', 'durability_invalid');
-            record.details.durability = { current: Number(durability[1]), max: Number(durability[2]) };
+        for (const { label, value } of pairs) {
+            if (!label || !value || label.length > 191 || value.length > 512 || (section?.entries.length ?? 0) >= 100) throw new ItemTooltipError('Invalid item row.', 'item_row_invalid');
+            section?.entries.push({ label, value });
+            if (!section) {
+                record.details.otherFields ??= [];
+                if (record.details.otherFields.length >= 100) throw new ItemTooltipError();
+                record.details.otherFields.push({ label, value });
+            }
+            const field = itemStatField(label);
+            if (field === 'type' && value.length <= 64) record.stats.type = parseItemType(value).type;
+            else if (field && (!section || /^Bonuses$/i.test(section.heading) || field === 'level')) {
+                const number = numeric(value);
+                if (!Number.isSafeInteger(number)) throw new ItemTooltipError();
+                record.stats[field] = number;
+            } else if (/^Enhancements$/i.test(section?.heading ?? '')) {
+                const number = numeric(value);
+                if (record.enhancements.length >= 64 || number < 0 || number > 100000) throw new ItemTooltipError();
+                record.enhancements.push({ name: label, value: number });
+            } else if (/^Durability$/i.test(label)) {
+                const durability = value.match(/^(\d+)\s*\/\s*(\d+)$/);
+                if (!durability || !durability.slice(1).every(part => Number.isSafeInteger(Number(part))) || Number(durability[1]) > Number(durability[2])) throw new ItemTooltipError('Invalid item durability.', 'durability_invalid');
+                record.details.durability = { current: Number(durability[1]), max: Number(durability[2]) };
+            }
         }
     }
     if (pieces.length) record.details.setPieces = pieces;

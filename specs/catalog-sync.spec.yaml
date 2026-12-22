@@ -4,15 +4,19 @@
 spec:
   id: "catalog-sync-v1"
   status: locked
-  version: "1.9.3"
+  version: "1.9.4"
   created: "2026-09-25"
-  updated: "2026-11-04"
+  updated: "2026-12-22"
 
   version_policy:
     sync_group: "business-domain"
     depends_on: ["data-model", "api-surface", "security"]
 
   changelog:
+    - version: "1.9.4"
+      date: "2026-12-22"
+      changes:
+        - "Item tooltips may hold headerless two-column item-tip grids (label, value, gap, label, value) one level inside an item's own table, for enhancements and set bonuses. Read every pair in the enclosing section, skip a blank trailing pair and reject incomplete ones; set bonuses never become item stats or enhancements. Nested tables with an item header or deeper nesting stay nested_item_tables. Set pieces equipped by the account are green rather than muted and count as set pieces."
     - version: "1.9.3"
       date: "2026-11-04"
       changes:

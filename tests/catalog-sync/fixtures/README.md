@@ -44,5 +44,11 @@ Twangy’s Axe, an `item-tip-compare-gap` cell, then `Equipped Details` with the
 weapon. Only the nine equippable item types are compared. The worker's account has this preference
 on (live 17070 response: 5302 bytes, two `item-tip` tables).
 
+`item-tooltip-comparison-grid.html` is the owner's 17070 comparison of 2026-12-22, without
+browser-extension markup. The equipped Colossal Crab Pincer shows its enhancements and set bonuses in
+nested two-column `item-tip` grids (label, value, gap, label, value; an odd count leaves the last pair
+blank) and its equipped set pieces in green. Live 17119 has a grid in the requested item; that
+response was not captured, so tests swap this fixture's headings to cover it.
+
 `item-tooltip-compact-potion.html` is the owner's Knack potion: its buff list is a table inside the
 detail table, followed by a separate Min Level table and a note row.
