@@ -9,8 +9,17 @@ import tempfile
 from pathlib import Path
 
 import nodriver
+from browser_identity import browser_args as identity_browser_args
 from challenge_browser import verify_until
 from guide_browser_environment import prepare_browser_environment
+
+
+def browser_arguments():
+    """The launch switches: the shared identity first, then the worker's own constraints."""
+    arguments = identity_browser_args()
+    arguments += ["--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
+                  "--disable-dev-shm-usage"]
+    return arguments
 
 
 GUIDE_URL = "https://guide.fallensword.com/index.php?cmd=items&index=0"
@@ -30,8 +39,7 @@ async def renew():
     if not browser_path:
         raise FileNotFoundError("Chromium is unavailable")
 
-    browser_args = ["--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
-                    "--disable-dev-shm-usage"]
+    browser_args = browser_arguments()
     proxy = os.environ.get("GG_GUIDE_BROWSER_PROXY")
     if proxy:
         if not PROXY.fullmatch(proxy):

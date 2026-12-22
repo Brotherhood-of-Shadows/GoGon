@@ -9,6 +9,7 @@ from pathlib import Path
 import cv2
 import nodriver
 from nodriver.core import util
+from browser_identity import browser_args as identity_browser_args
 from guide_browser_environment import prepare_browser_environment
 
 
@@ -23,7 +24,7 @@ async def main():
                 user_data_dir=profile_directory,
                 headless=False,
                 sandbox=False,
-                browser_args=["--disable-dev-shm-usage", "--no-first-run"],
+                browser_args=identity_browser_args() + ["--disable-dev-shm-usage", "--no-first-run"],
             )
         except Exception:
             for instance in util.get_registered_instances():

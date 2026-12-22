@@ -120,8 +120,8 @@ export const CONFIG_DEFINITIONS = Object.freeze([
         description: 'Optional existing clearance. GoGon obtains a fresh one automatically when needed.' }),
     def('GG_GUIDE_USER_AGENT', { label: 'Guide User-Agent', section: 'catalog', type: 'string', sensitivity: 'public',
         reloadMode: 'hot', validator: 'user-agent',
-        default: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0',
-        owners: ['CatalogSync'], description: 'Used with an optional saved clearance; automatic renewal uses its own browser User-Agent.' }),
+        default: 'Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0',
+        owners: ['CatalogSync'], description: 'Used with an optional saved clearance; automatic renewal reads the identity its browser reports.' }),
 
     // --- Discord bot (discord-integration-v1) ---
     def('GG_DISCORD_TOKEN', { label: 'Discord bot token', section: 'discord', type: 'secret', sensitivity: 'secret',

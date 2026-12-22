@@ -133,7 +133,7 @@ test('Cloudflare-challenged SSO renews browser clearance and follows the current
             }
             assert.equal(cookieOf(req, 'cf_clearance'), 'clearance-fixture');
             assert.equal(cookieOf(req, 'hcs_session_key'), 'session-fixture');
-            assert.equal(req.headers.get('user-agent'), 'Chromium fixture');
+            assert.equal(req.headers.get('user-agent'), 'gogon-test-ua', 'the identity of the page is the one GoGon sends');
             return { url: `${SSO}/account?session=fixture`, body: '<form id="m-login-form" action="/auth" method="post"><input type="email" name="email"><input type="password" name="password"><input type="checkbox" name="rememberlogin" value="1" checked></form>' };
         }
         if (url.origin === SSO && url.pathname === '/auth' && req.method === 'POST') {

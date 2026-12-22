@@ -127,7 +127,8 @@ domain:
     scenarios:
     - given: Outbound request to FallenSword domain
       when: secureFetch constructs request options
-      then: Sets User-Agent to GG_UA (or fallback), Origin to https://www.fallensword.com, and Referer to last known
+      then: Sets the single browser identity headers (User-Agent, Accept-Language, Accept, Upgrade-Insecure-Requests,
+        Sec-GPC, Sec-Fetch-Site), Origin to https://www.fallensword.com, and Referer to last known
         valid game URL
     - given: Target URL is on external host (e.g. guide.fallensword.com or discord.com)
       when: secureFetch or secureFetchExternal is called
@@ -246,7 +247,7 @@ acceptance_criteria:
     description: "Header management and Referer maintenance"
     given: "Outbound request to FallenSword domain"
     when: "secureFetch constructs request options"
-    then: "Sets User-Agent to GG_UA (or fallback), Origin to https://www.fallensword.com, and Referer to last known valid game URL"
+    then: "Sets the single browser identity headers (User-Agent, Accept-Language, Accept, Upgrade-Insecure-Requests, Sec-GPC, Sec-Fetch-Site), Origin to https://www.fallensword.com, and Referer to last known valid game URL"
     error_cases:
       - given: "Target URL is on external host (e.g. guide.fallensword.com or discord.com)"
         when: "secureFetch or secureFetchExternal is called"

@@ -4,16 +4,30 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseHTML } from 'linkedom';
 import { CatalogError } from '../_gg_data/handler/catalogStore.js';
 import { nativeFetch } from '../session.mjs';
+import { BROWSER_USER_AGENT } from '../browserIdentity.mjs';
 import { runLease } from './relayClient.js';
 import { GUIDE_POLICY } from './contracts/policy.js';
 import { classifyResponse } from './contracts/classify.js';
 import { GuideClearanceError } from './guideClearance.js';
 
-export const DEFAULT_GUIDE_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:156.0) Gecko/20100101 Firefox/156.0';
+// The clearance cookie is bound to the identity that solved the challenge, so the Guide reports the
+// same User-Agent as the game and the SSO.
+export const DEFAULT_GUIDE_USER_AGENT = BROWSER_USER_AGENT;
 const REQUEST_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const RENEWAL_FAILURE_RETRY_MS = 5 * 60_000;
 const CLEARANCE_PATTERN = /^[A-Za-z0-9._-]{1,4096}$/;
+
+// A configured identity only survives while the browser still reports it: the clearance is worth
+// what the browser that earned it can replay, so a saved pair that no longer matches the identity
+// GoGon shows is dropped and the worker renews instead of presenting a value Cloudflare never
+// issued for it.
+function usableCredentials(credentials, report) {
+    if (credentials?.userAgent !== DEFAULT_GUIDE_USER_AGENT && credentials?.userAgent !== report) {
+        return { clearance: '', userAgent: DEFAULT_GUIDE_USER_AGENT };
+    }
+    return credentials;
+}
 
 function validCredentials(credentials) {
     return typeof credentials?.clearance === 'string' && CLEARANCE_PATTERN.test(credentials.clearance)
@@ -133,15 +147,23 @@ export function createGuideWorker({ relay, clearance, userAgent = DEFAULT_GUIDE_
             if (running) return { status: 'busy' };
             running = true;
             try {
-                const suppliedCredentials = { clearance: getClearance(), userAgent: getUserAgent() };
-                const configuration = `${suppliedCredentials.clearance}\n${suppliedCredentials.userAgent}`;
+                const configured = { clearance: getClearance(), userAgent: getUserAgent() };
+                const configuration = `${configured.clearance}\n${configured.userAgent}`;
                 if (configuration !== suppliedConfiguration) {
                     activeCredentials = null;
                     suppliedConfiguration = configuration;
                 }
-                const currentCredentials = activeCredentials ?? suppliedCredentials;
-                if (!validCredentials(currentCredentials) && !renewClearance) {
-                    return { status: suppliedCredentials.clearance ? 'invalid_configuration' : 'unconfigured' };
+                const usable = usableCredentials(configured, DEFAULT_GUIDE_USER_AGENT);
+                // A configured pair that is malformed, or one whose identity the browser no longer
+                // reports, is a configuration problem rather than a renewal: say so instead of
+                // replaying a clearance Cloudflare never issued for the identity GoGon shows.
+                if (!validCredentials(usable) && (configured.clearance || configured.userAgent !== DEFAULT_GUIDE_USER_AGENT)) {
+                    return { status: 'invalid_configuration' };
+                }
+                const currentCredentials = activeCredentials ?? usable;
+                if (activeCredentials ? !validCredentials(activeCredentials)
+                    : !currentCredentials.clearance && !renewClearance) {
+                    return { status: configured.clearance ? 'invalid_configuration' : 'unconfigured' };
                 }
                 if (signal?.aborted) return { status: 'aborted' };
                 const currentConfiguration = `${currentCredentials.clearance}\n${currentCredentials.userAgent}`;
@@ -164,7 +186,7 @@ export function createGuideWorker({ relay, clearance, userAgent = DEFAULT_GUIDE_
                 let requests = 0;
                 let renewalFailed = false;
                 const results = await runLease(next.lease, {
-                    fetchPage: url => fetchPage(url, signal, suppliedCredentials, () => { renewalFailed = true; }),
+                    fetchPage: url => fetchPage(url, signal, usable, () => { renewalFailed = true; }),
                     parseHtml,
                     sleep: ms => sleep(ms, undefined, { signal }),
                     stopped: () => Boolean(signal?.aborted),
@@ -172,7 +194,7 @@ export function createGuideWorker({ relay, clearance, userAgent = DEFAULT_GUIDE_
                     onRequest: () => { requests++; },
                 });
                 pendingSubmission = { lease: next.lease, results, requests, renewalFailed };
-                const submittedCredentials = activeCredentials ?? suppliedCredentials;
+                const submittedCredentials = activeCredentials ?? usable;
                 return await submitPending(workerId, `${submittedCredentials.clearance}\n${submittedCredentials.userAgent}`);
             } finally { running = false; }
         },

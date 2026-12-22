@@ -11,13 +11,16 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, 'scripts/control-plane')
 os.environ['GG_GUIDE_CHROMIUM_PATH'] = '/fixture/chromium'
+import browser_identity
+BROWSER_IDENTITY = browser_identity.USER_AGENT
 mode = 'success'
 stopped = []
 class Tab:
     async def get_content(self):
         return '<form id="m-login-form">private-page-content</form>' if mode == 'success' else '<title>Just a moment...</title>private-page-content'
     async def evaluate(self, expression):
-        return 'Chromium fixture'
+        assert expression == 'navigator.userAgent', expression
+        return BROWSER_IDENTITY
 class Cookies:
     async def get_all(self):
         return [types.SimpleNamespace(name='cf_clearance', value='private-cookie-fixture', domain='.huntedcow.com', path='/', secure=True)]
@@ -213,11 +216,14 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, 'scripts/control-plane')
 os.environ['GG_GUIDE_CHROMIUM_PATH'] = '/fixture/chromium'
 state = {'clicked': False, 'stopped': 0}
+import browser_identity
+BROWSER_IDENTITY = browser_identity.USER_AGENT
 class Tab:
     async def get_content(self):
         return '<a href="index.php?cmd=items">items</a>' if state['clicked'] else '<title>Just a moment...</title>'
     async def evaluate(self, expression):
-        return 'Chromium fixture'
+        assert expression == 'navigator.userAgent', expression
+        return BROWSER_IDENTITY
 class Cookies:
     async def get_all(self):
         return [types.SimpleNamespace(name='cf_clearance', value='guide.clearance-1', domain='.guide.fallensword.com')]
@@ -247,7 +253,12 @@ assert state == {'clicked': True, 'stopped': 1}, state
 `;
   const actual = spawnSync('python3', ['-c', script], { encoding: 'utf8', timeout: 20_000 });
   assert.equal(actual.status, 0, actual.stderr || actual.error?.message);
-  assert.deepEqual(JSON.parse(actual.stdout), { clearance: 'guide.clearance-1', userAgent: 'Chromium fixture' });
+  // The browser reports the same identity the GoGon headers replay, and the helper returns it.
+  const identity = spawnSync('python3', ['-c',
+    "import sys; sys.path.insert(0, 'scripts/control-plane'); import browser_identity; print(browser_identity.USER_AGENT)",
+    { encoding: 'utf8', timeout: 5000 }]);
+  assert.equal(identity.status, 0, identity.stderr || identity.error?.message);
+  assert.deepEqual(JSON.parse(actual.stdout), { clearance: 'guide.clearance-1', userAgent: String(identity.stdout).trim() });
 });
 
 const hasOpenCv = spawnSync('python3', ['-c', 'import cv2'], { encoding: 'utf8' }).status === 0;

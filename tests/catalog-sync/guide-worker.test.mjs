@@ -190,14 +190,14 @@ test('guide worker renews a challenged clearance and retries the same leased pag
     const sentCookies = [];
     let renewals = 0;
     const worker = createGuideWorker({ relay, clearance: 'stale-clearance',
-        renewClearance: async () => { renewals++; return { clearance: 'fresh-clearance', userAgent: 'Chrome guide test' }; },
+        renewClearance: async () => { renewals++; return { clearance: 'fresh-clearance', userAgent: DEFAULT_GUIDE_USER_AGENT }; },
         fetchFn: async (url, options) => {
             assert.equal(url, 'https://guide.fallensword.com/index.php?cmd=items&index=0');
             sentCookies.push(options.headers.cookie);
             if (options.headers.cookie.includes('stale')) {
                 return new Response(challenge, { status: 403, headers: { 'cf-mitigated': 'challenge' } });
             }
-            assert.equal(options.headers['user-agent'], 'Chrome guide test');
+            assert.equal(options.headers['user-agent'], DEFAULT_GUIDE_USER_AGENT);
             return new Response(itemIndex, { status: 200, headers: { 'content-type': 'text/html' } });
         } });
 
@@ -213,7 +213,7 @@ test('guide worker renews a challenged clearance and retries the same leased pag
 test('guide worker can start with no configured clearance and renew automatically', async () => {
     const relay = fakeRelay();
     const worker = createGuideWorker({ relay, clearance: '',
-        renewClearance: async () => ({ clearance: 'fresh-clearance', userAgent: 'Chrome guide test' }),
+        renewClearance: async () => ({ clearance: 'fresh-clearance', userAgent: DEFAULT_GUIDE_USER_AGENT }),
         fetchFn: async (url, options) => {
             assert.equal(options.headers.cookie, 'cf_clearance=fresh-clearance');
             return new Response(itemIndex, { status: 200, headers: { 'content-type': 'text/html' } });
@@ -244,7 +244,7 @@ test('guide worker retries a transient browser failure after five minutes withou
     const worker = createGuideWorker({ relay, clearance: 'stale-clearance', now: () => currentTime,
         renewClearance: async () => {
             if (++renewals === 1) throw new GuideClearanceError('transient failure');
-            return { clearance: 'fresh-clearance', userAgent: 'Chrome guide test' };
+            return { clearance: 'fresh-clearance', userAgent: DEFAULT_GUIDE_USER_AGENT };
         },
         fetchFn: async (url, options) => {
             const stale = options.headers.cookie.includes('stale');
@@ -278,7 +278,7 @@ test('initial browser renewal failure with no clearance also backs off five minu
     const worker = createGuideWorker({ relay, clearance: '', now: () => currentTime,
         renewClearance: async () => {
             if (++renewals === 1) throw new GuideClearanceError('private browser failure');
-            return { clearance: 'private-clearance-cookie', userAgent: 'fixture browser' };
+            return { clearance: 'private-clearance-cookie', userAgent: DEFAULT_GUIDE_USER_AGENT };
         }, fetchFn: async () => { reads++; return new Response(itemIndex, { headers: { 'content-type': 'text/html' } }); } });
     await worker.run();
     assert.deepEqual(worker.status(), { state: 'backoff', kind: 'item', reason: 'browser_verification_failed', nextRetryAt: new Date(currentTime + 300_000).toISOString() });

@@ -14,9 +14,18 @@ from urllib.parse import urlparse
 from typing import Literal
 
 import nodriver
+from browser_identity import browser_args as identity_browser_args
 from challenge_browser import verify_until
 from guide_browser_environment import prepare_browser_environment
 from browser_debug import Reporter, debug_step, quiet_report
+
+
+def browser_arguments():
+    """The launch switches: the shared identity first, then the worker's own constraints."""
+    arguments = identity_browser_args()
+    arguments += ["--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
+                  "--disable-dev-shm-usage"]
+    return arguments
 
 
 CLEARANCE = re.compile(r"^[A-Za-z0-9._-]{1,4096}$")
@@ -89,7 +98,7 @@ def preserve_failure_image(profile_directory: Path, report: Reporter) -> None:
 
 
 def report_stage(stage: Literal["browser_start", "navigation", "account_wait", "verification",
-                                "account_wait_after_verification", "cookies", "user_agent"]) -> None:
+                                "account_wait_after_verification", "cookies", "browser_identity"]) -> None:
     """Write a code-owned stage to stderr; stdout remains reserved for secret result data."""
     print(f"[SSO_STAGE:{stage}]", file=sys.stderr, flush=True)
 
@@ -129,8 +138,7 @@ async def renew(entry_url: str) -> None:
     browser_path = os.environ.get("GG_GUIDE_CHROMIUM_PATH") or shutil.which("chromium") or shutil.which("google-chrome")
     if not browser_path:
         raise FileNotFoundError("Chromium is unavailable")
-    browser_args = ["--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
-                    "--disable-dev-shm-usage"]
+    browser_args = browser_arguments()
     proxy = os.environ.get("GG_GUIDE_BROWSER_PROXY")
     if proxy:
         if not PROXY.fullmatch(proxy):
@@ -169,8 +177,8 @@ async def renew(entry_url: str) -> None:
         if not any(cookie["name"] == "cf_clearance" for cookie in selected) \
                 or any(not CLEARANCE.fullmatch(cookie["value"]) for cookie in selected):
             raise ValueError("HuntedCow verification produced no usable clearance")
-        report_stage("user_agent")
-        with debug_step("user_agent", report):
+        report_stage("browser_identity")
+        with debug_step("browser_identity", report):
             user_agent = await tab.evaluate("navigator.userAgent")
         if not isinstance(user_agent, str) or not 1 <= len(user_agent) <= 300 \
                 or any(ord(character) < 32 or ord(character) == 127 for character in user_agent):

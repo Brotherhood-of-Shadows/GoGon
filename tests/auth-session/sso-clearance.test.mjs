@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { renewSsoClearance, SsoClearanceError } from '../../ssoClearance.mjs';
+import { BROWSER_USER_AGENT } from '../../browserIdentity.mjs';
 
-const credentials = { userAgent: 'Chromium fixture', cookies: [
+const credentials = { userAgent: BROWSER_USER_AGENT, cookies: [
   { name: 'cf_clearance', value: 'clearance.fixture', domain: '.huntedcow.com', path: '/', secure: true },
   { name: 'hcs_session_key', value: 'session-fixture', domain: 'huntedcow.com', path: '/', secure: true },
 ] };
@@ -17,6 +18,16 @@ test('SSO clearance uses the Guide Chromium environment and validates returned c
     return { stdout: JSON.stringify(credentials) };
   } });
   assert.deepEqual(actual, credentials);
+});
+
+test('SSO clearance rejects an identity the browser does not report', async () => {
+  // The clearance is worth what the browser that earned it can replay: a pair whose reported
+  // identity differs from what GoGon shows is refused instead of presented to Cloudflare.
+  await assert.rejects(renewSsoClearance({ execFileFn: async () => ({ stdout: JSON.stringify({
+    ...credentials, userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0 Safari/537.36',
+  }) }) }), SsoClearanceError);
+  await assert.rejects(renewSsoClearance({ browserIdentity: 'another browser', execFileFn: async () => ({ stdout: JSON.stringify(credentials) }) }),
+    SsoClearanceError);
 });
 
 test('SSO clearance rejects malformed and non-HuntedCow credentials without leaking subprocess output', async () => {
@@ -114,7 +125,7 @@ test('hard-killed helpers identify the unmatched operation; successful helpers s
   await assert.rejects(renewSsoClearance({ log: line => logs.push(line), execFileFn: async () => {
     throw Object.assign(new Error('fixture process timeout'), { killed: true, signal: 'SIGTERM', stderr: '[SSO_DEBUG:verification:start:8000]\n[SSO_DEBUG:image_click:start:8002]\n' });
   } }), error => error.code === 'SSO_PROCESS_TIMEOUT' && /Interrupted operation: image-based click \(\+8002 ms\)/.test(error.message));
-  const result = await renewSsoClearance({ log: line => logs.push(line), execFileFn: async () => ({ stdout: JSON.stringify(credentials), stderr: '[SSO_DEBUG:user_agent:done:25000]\nprivate-cookie-value\n' }) });
+  const result = await renewSsoClearance({ log: line => logs.push(line), execFileFn: async () => ({ stdout: JSON.stringify(credentials), stderr: '[SSO_DEBUG:browser_identity:done:25000]\nprivate-cookie-value\n' }) });
   assert.deepEqual(result, credentials);
   assert.equal(logs.at(-1), '[GoGon_SSO_DEBUG] +25000ms reading browser identity: done');
   assert.doesNotMatch(logs.join('\n'), /private-cookie-value|clearance.fixture|session-fixture/);

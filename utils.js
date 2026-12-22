@@ -10,7 +10,7 @@ import { apiEndpoints } from './game_modules/API.js';
 import * as cheerio from 'cheerio';
 
 // Session management imports
-import { FS_BASE, authedFetch, ensureLogin, isLoggedIn, DEFAULT_UA, DEFAULT_LANG } from './session.mjs';
+import { FS_BASE, authedFetch, ensureLogin, isLoggedIn, browserHeaders } from './session.mjs';
 import { getSetting } from './config/runtime.mjs';
 import { getAccountScope } from './config/accountScope.mjs';
 import { extraDiscordPayload, noDropDiscordPayload, basicDiscordPayload } from './app_modules/discordPayload.js';
@@ -500,15 +500,12 @@ export async function secureFetch(url, options = {}, retries = 3) {
 
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
-      const defaultHeaders = {
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7',
-        'User-Agent': (getSetting('GG_UA') || DEFAULT_UA),
-      };
-      // AC-AUTH-005: game Origin/Referer headers (like the cookie jar) are sent to the game only.
-      if (isGameUrl) {
-        defaultHeaders['Origin'] = 'https://www.fallensword.com';
-        defaultHeaders['Referer'] = LAST_GOOD_REFERER || 'https://www.fallensword.com/index.php?';
-      }
+      // AC-AUTH-005: the game headers come from the shared browser identity; Origin and Referer
+      // are sent to the game only, like the cookie jar.
+      const defaultHeaders = isGameUrl
+        ? browserHeaders({ site: 'same-origin', referer: LAST_GOOD_REFERER || 'https://www.fallensword.com/index.php?' })
+        : browserHeaders();
+      if (isGameUrl) defaultHeaders['Origin'] = 'https://www.fallensword.com';
       const opts = {
         method: 'POST',
         redirect: 'follow',
@@ -602,10 +599,8 @@ export async function securePost(url, form, options = {}, retries = 3) {
   const finalUrl = (() => { try { return new URL(url, base).toString(); } catch { return String(url); } })();
   const body = new URLSearchParams(form || {});
   const headers = {
+    ...browserHeaders({ site: 'same-origin' }),
     'content-type': 'application/x-www-form-urlencoded',
-    'user-agent': (getSetting('GG_UA') || DEFAULT_UA),
-    'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    'accept-language': (getSetting('GG_LANG') || DEFAULT_LANG),
     'cache-control': 'no-cache',
     'pragma': 'no-cache',
     ...(options.headers || {})

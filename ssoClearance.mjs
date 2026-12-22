@@ -2,6 +2,7 @@
 // The helper receives no account credentials and never persists its browser profile.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { BROWSER_USER_AGENT } from './browserIdentity.mjs';
 
 const execFileAsync = promisify(execFile);
 const COOKIE_VALUE = /^[A-Za-z0-9._-]{1,4096}$/;
@@ -11,7 +12,7 @@ const DEBUG_OPERATIONS = Object.freeze({
   browser_start: 'browser startup', navigation: 'page navigation', page_content: 'reading page content',
   screenshot: 'taking screenshot', screenshot_read: 'reading screenshot', template_read: 'reading template',
   image_match: 'image matching', image_click: 'image-based click', verification: 'verification interaction',
-  cookies: 'reading browser result', user_agent: 'reading browser identity', browser_stop: 'browser shutdown',
+  cookies: 'reading browser result', browser_identity: 'reading browser identity', browser_stop: 'browser shutdown',
   profile_cleanup: 'temporary profile cleanup', page_challenge: 'page observed: challenge',
   page_account_form: 'page observed: account form', page_other: 'page observed: other',
   failure_image_saved: 'failure screenshot saved at /var/lib/gogon-sso-debug/last-failure.png (latest verification capture)',
@@ -75,7 +76,7 @@ function verificationFailure(error) {
     browser_start: 'starting Chromium', navigation: 'loading the HuntedCow login page',
     account_wait: 'waiting for the account form', verification: 'the browser verification interaction',
     account_wait_after_verification: 'waiting for the account form after verification',
-    cookies: 'reading the browser result', user_agent: 'reading the browser identity',
+    cookies: 'reading the browser result', browser_identity: 'reading the browser identity',
   };
   const stage = [...stderr.matchAll(/^\[SSO_STAGE:([a-z_]+)\]$/gm)].at(-1)?.[1];
   const page = [...stderr.matchAll(/^\[SSO_PAGE:(account_form|challenge|other)\]$/gm)].at(-1)?.[1];
@@ -97,7 +98,8 @@ function verificationFailure(error) {
 }
 
 /** Return browser-issued HuntedCow cookies and the matching User-Agent after verification. */
-export async function renewSsoClearance({ entryUrl = 'https://huntedcow.com/auth?game=6', signal, execFileFn = execFileAsync, log = console.warn } = {}) {
+export async function renewSsoClearance({ entryUrl = 'https://huntedcow.com/auth?game=6', signal,
+  execFileFn = execFileAsync, log = console.warn, browserIdentity = BROWSER_USER_AGENT } = {}) {
   const url = new URL(entryUrl);
   if (url.protocol !== 'https:' || !['huntedcow.com', 'account.huntedcow.com'].includes(url.hostname)
       || url.pathname !== '/auth') throw new SsoClearanceError('Invalid HuntedCow SSO entry URL.');
@@ -138,7 +140,8 @@ export async function renewSsoClearance({ entryUrl = 'https://huntedcow.com/auth
     throw new SsoClearanceError('HuntedCow browser returned an invalid response.');
   }
   if (typeof result?.userAgent !== 'string' || !result.userAgent.length || result.userAgent.length > 300
-      || /[\r\n\x00-\x1f\x7f]/.test(result.userAgent) || !Array.isArray(result.cookies)
+      || /[\r\n\x00-\x1f\x7f]/.test(result.userAgent) || result.userAgent !== browserIdentity
+      || !Array.isArray(result.cookies)
       || result.cookies.length < 1 || result.cookies.length > 4
       || !result.cookies.some(cookie => cookie.name === 'cf_clearance')
       || result.cookies.some(cookie => !COOKIE_NAMES.has(cookie?.name)

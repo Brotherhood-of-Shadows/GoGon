@@ -40,9 +40,10 @@ than generating a replacement for an already configured database. Guide clearanc
 in the dashboard Settings tab; it is not a bootstrap `.env` requirement.
 
 When HuntedCow challenges game SSO, the container uses the same temporary VPS Chromium verification
-environment as Guide discovery. It keeps the resulting HuntedCow cookies and matching User-Agent only
-in the running process, then submits the account form and follows the game redirect. A verification
-failure is logged as a HuntedCow browser error; it does not mean the account password was rejected.
+environment as Guide discovery. The browser presents the one identity GoGon uses everywhere (see
+`scripts/control-plane/browser_identity.py`); GoGon keeps the resulting HuntedCow cookies and that
+identity only in the running process, then submits the account form and follows the game redirect. A
+verification failure is logged as a HuntedCow browser error; it does not mean the account password was rejected.
 Sign-in then pauses for 15 minutes, doubling to at most 4 hours while it keeps failing. Boot waits in the
 same process (the dashboard and bot start once signed in); restarting the container tries again at once.
 
@@ -296,9 +297,9 @@ came from, and every change it makes to the tables Discord reads can be rolled b
 - **Guide discovery.** Create a `guide_discovery` job in *Sync* and enable *CatalogSync* on the Modules
   tab. The server obtains guide clearance through Chromium on the VPS whenever no clearance is available
   or a guide request is challenged. It retries the interrupted page with the browser's clearance and
-  matching User-Agent. No workstation tunnel, extension, or owner click is part of scheduled operation.
-  Previously saved guide clearance and User-Agent settings remain optional; renewed values live only in
-  the worker process and never appear in logs or the dashboard.
+  the browser identity it reports. No workstation tunnel, extension, or owner click is part of scheduled operation.
+  A saved guide clearance is used only when it belongs to the identity GoGon currently shows; otherwise
+  the worker renews it. Renewed values live only in the worker process and never appear in logs or the dashboard.
 
   The server uses the existing guide lease planner and parsers: one page at a time, 3 s apart, at most
   50 per lease, with no daily request cap. One configurable schedule covers every kind: by default,

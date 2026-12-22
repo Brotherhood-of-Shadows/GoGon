@@ -2,6 +2,7 @@
 // browser profile or clearance to application storage; stdout is a private JSON response.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { BROWSER_USER_AGENT } from '../browserIdentity.mjs';
 
 const execFileAsync = promisify(execFile);
 const CLEARANCE_PATTERN = /^[A-Za-z0-9._-]{1,4096}$/;
@@ -15,7 +16,8 @@ export class GuideClearanceError extends Error {
 }
 
 /** The only value crossing this process boundary is a short-lived cookie and its browser User-Agent. */
-export async function renewGuideClearance({ signal, execFileFn = execFileAsync } = {}) {
+export async function renewGuideClearance({ signal, execFileFn = execFileAsync,
+    browserIdentity = BROWSER_USER_AGENT } = {}) {
     let output;
     try {
         ({ stdout: output } = await execFileFn('xvfb-run', [
@@ -33,7 +35,8 @@ export async function renewGuideClearance({ signal, execFileFn = execFileAsync }
     }
     if (typeof credentials?.clearance !== 'string' || !CLEARANCE_PATTERN.test(credentials.clearance)
         || typeof credentials?.userAgent !== 'string' || !credentials.userAgent.length
-        || credentials.userAgent.length > 300 || /[\r\n\x00-\x1f\x7f]/.test(credentials.userAgent)) {
+        || credentials.userAgent.length > 300 || /[\r\n\x00-\x1f\x7f]/.test(credentials.userAgent)
+        || credentials.userAgent !== browserIdentity) {
         throw new GuideClearanceError('Guide browser returned invalid credentials.');
     }
     return credentials;

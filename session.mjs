@@ -9,6 +9,9 @@ const fetchCookie = fetchCookieNS.default ?? fetchCookieNS;
 
 import { parseHTML } from 'linkedom';
 import { renewSsoClearance, SsoClearanceError } from './ssoClearance.mjs';
+import {
+  BROWSER_USER_AGENT, BROWSER_LANGUAGE, BROWSER_ACCEPT, BROWSER_PRIVACY, navigationHeaders,
+} from './browserIdentity.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -25,8 +28,10 @@ export function readEnv(name, defaultValue = undefined, env = process.env) {
   return defaultValue;
 }
 
-export const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36';
-export const DEFAULT_LANG = 'en-US,en;q=0.9,pt-BR;q=0.8';
+// Exported so consumers that only need the defaults (control plane, item discovery, guide) and
+// the tests share one identity instead of repeating it.
+export const DEFAULT_UA = BROWSER_USER_AGENT;
+export const DEFAULT_LANG = BROWSER_LANGUAGE;
 
 const BASE = readEnv('GG_BASE', 'https://www.fallensword.com');
 export const GG_BASE = BASE;
@@ -39,7 +44,21 @@ export const LOGIN_STEP_TIMEOUT_MS = 15000;
 // Hot registry settings (CTRL-TASK-001): read per request so dashboard changes apply immediately.
 const isLoginDebug = () => getBooleanSetting('GG_LOGIN_DEBUG');
 const userAgent = () => getSetting('GG_UA') || DEFAULT_UA;
-const acceptLanguage = () => getSetting('GG_LANG') || DEFAULT_LANG;
+const isOverridden = key => Boolean(getSetting(key) || process.env[key]);
+
+/**
+ * The headers one navigation carries, taken from browserIdentity.mjs. GG_UA replaces the whole
+ * identity, and a bare product token cannot be completed with the rest of the picture, so an
+ * override drops the Sec-GPC signal only a full browser sends.
+ * @param {{ site?: string, referer?: string, accept?: string }} target
+ */
+export function browserHeaders({ site = 'none', referer, accept = BROWSER_ACCEPT } = {}) {
+  const headers = navigationHeaders({ site, user: userAgent(), referer, accept });
+  if (isOverridden('GG_UA')) delete headers['sec-gpc'];
+  else headers['sec-gpc'] = BROWSER_PRIVACY;
+  if (isOverridden('GG_LANG')) headers['accept-language'] = getSetting('GG_LANG');
+  return headers;
+}
 const DEBUG_DIR = readEnv('GG_DEBUG_DIR', path.resolve(process.cwd(), 'DEBUG'));
 
 // ---------- Credentials (CTRL-TASK-004) ----------
@@ -59,7 +78,6 @@ export function currentCredentials() {
 
 // ---------- Cookie jar ----------
 const jar = new CookieJar();
-let ssoBrowserUserAgent = null;
 // After a failed HuntedCow verification, sign-in pauses so tasks and boot retries do not keep
 // requesting new challenges.
 const SSO_PAUSE_MS = [15, 30, 60, 120, 240].map(minutes => minutes * 60_000);
@@ -71,7 +89,6 @@ export const authedFetch = fetchCookie(nativeFetch, jar);
 /** Drops every game cookie, so the next request is anonymous (account switch, AC-CTRL-004). */
 export async function resetSession() {
   await jar.removeAllCookies();
-  ssoBrowserUserAgent = null;
   ssoFailures = 0;
   ssoRetryAt = 0;
 }
@@ -132,12 +149,6 @@ async function resumeSavedSession(email) {
 // ---------- Utils ----------
 function abs(u, base = BASE) {
   try { return new URL(u, base).toString(); } catch { return String(u); }
-}
-
-function requestUserAgent(url) {
-  const host = new URL(url).hostname;
-  return (host === 'huntedcow.com' || host === 'account.huntedcow.com') && ssoBrowserUserAgent
-    ? ssoBrowserUserAgent : userAgent();
 }
 
 function safeUrl(url) {
@@ -219,14 +230,16 @@ function pickHiddenRelayForm(document) {
   return null;
 }
 
-async function getHtml(url, options = {}, tag = 'step') {
+/**
+ * GET one document as a browser navigation. `site` is the Sec-Fetch-Site relative to the document
+ * that opened it: 'none' for the first request, 'cross-site' when arriving from HuntedCow, and
+ * 'same-origin' for a link inside the game.
+ */
+async function getHtml(url, { site = 'none', headers: overrides = {}, ...options } = {}, tag = 'step') {
   const headers = {
-    'user-agent': requestUserAgent(url),
-    'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    'accept-language': acceptLanguage(),
-    'cache-control': 'no-cache',
-    'pragma': 'no-cache',
-    ...(options.headers || {}),
+    ...browserHeaders({ site }),
+    ...(overrides ? {} : { 'cache-control': 'no-cache', pragma: 'no-cache' }),
+    ...overrides,
   };
   const res = await loginStep(url, { redirect: 'follow', credentials: 'include', ...options, headers }, tag);
   const html = await res.text();
@@ -235,15 +248,12 @@ async function getHtml(url, options = {}, tag = 'step') {
   return { res, html };
 }
 
-async function postForm(url, body, options = {}, tag = 'post') {
+async function postForm(url, body, { site = 'same-origin', headers: overrides = {}, ...options } = {}, tag = 'post') {
   const headers = {
+    ...browserHeaders({ site }),
     'content-type': 'application/x-www-form-urlencoded',
-    'user-agent': requestUserAgent(url),
-    'accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-    'accept-language': acceptLanguage(),
-    'cache-control': 'no-cache',
-    'pragma': 'no-cache',
-    ...(options.headers || {}),
+    ...(overrides ? {} : { 'cache-control': 'no-cache', pragma: 'no-cache' }),
+    ...overrides,
   };
   const res = await loginStep(url, { method: 'POST', body, redirect: 'follow', credentials: 'include', ...options, headers }, tag);
   const html = await res.text();
@@ -252,7 +262,7 @@ async function postForm(url, body, options = {}, tag = 'post') {
   return { res, html };
 }
 
-async function postModernSsoForm(url, form, email, password, referer) {
+async function postModernSsoForm(url, form, email, password) {
   const data = new FormData();
   const userInput = form.querySelector('input[name*="email"], input[type="email"], input[name*="user"], input[name*="login"]');
   const passInput = form.querySelector('input[type="password"], input[name*="pass"]');
@@ -263,9 +273,10 @@ async function postModernSsoForm(url, form, email, password, referer) {
     const name = input.getAttribute('name');
     if (name) data.set(name, input.getAttribute('value') || '');
   }
-  const res = await loginStep(url, { method: 'POST', body: data, redirect: 'follow', credentials: 'include',
-    headers: { 'user-agent': requestUserAgent(url), 'accept': 'application/json',
-      'x-requested-with': 'XMLHttpRequest', 'referer': referer, 'origin': new URL(url).origin } }, 'sso-post');
+  const headers = browserHeaders({ site: 'cross-site', accept: 'application/json' });
+  headers['x-requested-with'] = 'XMLHttpRequest';
+  headers['origin'] = new URL(url).origin;
+  const res = await loginStep(url, { method: 'POST', body: data, redirect: 'follow', credentials: 'include', headers }, 'sso-post');
   const html = await res.text();
   if (isCloudflareChallenge(res, html)) throw new SsoClearanceError('HuntedCow challenged the login submission after browser verification.');
   await dbgDump('sso-post', html);
@@ -278,14 +289,14 @@ async function applySsoBrowserCookies(credentials) {
     await jar.setCookie(`${cookie.name}=${cookie.value}; Domain=${cookie.domain}; Path=${cookie.path}${cookie.secure ? '; Secure' : ''}`,
       `https://${domain}/`);
   }
-  ssoBrowserUserAgent = credentials.userAgent;
 }
 
 async function getSsoEntry(url, renewClearance) {
   if (Date.now() < ssoRetryAt) {
     throw new SsoClearanceError(`HuntedCow sign-in is paused until ${new Date(ssoRetryAt).toISOString()} after a failed browser verification.`, 'SSO_PAUSED');
   }
-  const options = { headers: { referer: abs('/index.php') } };
+  // The game links to the provider, so the entry is a cross-site navigation from the game.
+  const options = { site: 'cross-site', headers: { referer: abs('/index.php') } };
   let entry = await getHtml(url, options, 'sso-entry');
   if (!isCloudflareChallenge(entry.res, entry.html)) return entry;
   const credentials = await renewClearance({ entryUrl: url });
@@ -331,7 +342,7 @@ export async function dumpDomainCookies(domainLike = 'fallensword.com') {
 
 // ---------- API ----------
 export async function isLoggedIn() {
-  const { html } = await getHtml(abs('/index.php'), {}, 'isLoggedIn');
+  const { html } = await getHtml(abs('/index.php'), { site: 'same-origin' }, 'isLoggedIn');
   return hasGamePage(html);
 }
 
@@ -368,7 +379,7 @@ async function signIn(email, password, { useBootstrap, renewClearance }) {
 
   // 1) Abre a home
   let curUrl = abs('/index.php');
-  let got = await getHtml(curUrl, {}, 'home');
+  let got = await getHtml(curUrl, { site: 'same-origin' }, 'home');
   if (hasGamePage(got.html)) return true;
 
   let doc = parseHTML(got.html).document;
@@ -412,14 +423,14 @@ async function signIn(email, password, { useBootstrap, renewClearance }) {
     // The current account page calls GET /auth before presenting or submitting its sign-in
     // panel. The captured response refreshes hcs_session_key and returns to /account.
     const warm = await getHtml(trustedSsoRedirect('/auth', providerUrl),
-      { headers: { referer: providerUrl } }, 'sso-warm-session');
+      { site: 'cross-site', headers: { referer: providerUrl } }, 'sso-warm-session');
     if (isCloudflareChallenge(warm.res, warm.html)) {
       throw new SsoClearanceError('HuntedCow challenged the account session after browser verification.');
     }
     // The captured flow can resume an existing HuntedCow session after the challenge without
     // submitting credentials again. Its game handoff sets fsId/fsSessionKey via /token.php.
     const launch = trustedSsoRedirect('/redirect/fallen-sword', providerUrl);
-    const resumed = await getHtml(launch, { headers: { referer: providerUrl } }, 'sso-resume');
+    const resumed = await getHtml(launch, { site: 'cross-site', headers: { referer: providerUrl } }, 'sso-resume');
     if (hasGamePage(resumed.html) || await isLoggedIn()) return true;
   }
   let d2 = parseHTML(sso.html).document;
@@ -443,10 +454,8 @@ async function signIn(email, password, { useBootstrap, renewClearance }) {
 
     const modernForm = f2.id === 'm-login-form';
     const posted = modernForm
-      ? await postModernSsoForm(action, f2, email, password, providerUrl)
-      : await postForm(action, data, {
-        headers: { referer: providerUrl, origin: new URL(action).origin }
-      }, 'sso-post');
+      ? await postModernSsoForm(action, f2, email, password)
+      : await postForm(action, data, { site: 'cross-site', headers: { referer: providerUrl, origin: new URL(action).origin } }, 'sso-post');
 
     if (modernForm && (/application\/json/i.test(posted.res.headers.get('content-type') || '')
         || posted.html.trimStart().startsWith('{'))) {
@@ -459,14 +468,14 @@ async function signIn(email, password, { useBootstrap, renewClearance }) {
       let redirect = null;
       if (typeof result.redirect === 'string') {
         redirect = trustedSsoRedirect(result.redirect, posted.res.url || action);
-        const fin = await getHtml(redirect, { headers: { referer: providerUrl } }, 'sso-redirect');
+        const fin = await getHtml(redirect, { site: 'cross-site', headers: { referer: providerUrl } }, 'sso-redirect');
         if (hasGamePage(fin.html) || await isLoggedIn()) return true;
       }
       // The current account site can redirect to /account after signing in. Its game launch
       // endpoint is the HAR-observed handoff through /token.php to a game session.
       const launch = trustedSsoRedirect('/redirect/fallen-sword', providerUrl);
       if (redirect !== launch) {
-        const fin = await getHtml(launch, { headers: { referer: providerUrl } }, 'sso-game-launch');
+        const fin = await getHtml(launch, { site: 'cross-site', headers: { referer: providerUrl } }, 'sso-game-launch');
         if (hasGamePage(fin.html) || await isLoggedIn()) return true;
       }
     }
@@ -481,7 +490,7 @@ async function signIn(email, password, { useBootstrap, renewClearance }) {
         const n = i.getAttribute('name'); if (n) relayData.set(n, i.getAttribute('value') || '');
       });
       const fin = await postForm(relayAct, relayData, {
-        headers: { referer: providerUrl }
+        site: 'cross-site', headers: { referer: providerUrl }
       }, 'sso-relay');
       if (hasGamePage(fin.html)) return true;
     }
