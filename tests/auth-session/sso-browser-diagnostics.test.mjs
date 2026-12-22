@@ -18,6 +18,8 @@ stopped = []
 class Tab:
     async def get_content(self):
         return '<form id="m-login-form">private-page-content</form>' if mode == 'success' else '<title>Just a moment...</title>private-page-content'
+    async def send(self, cdp_object):
+        next(cdp_object)
     async def evaluate(self, expression):
         assert expression == 'navigator.userAgent', expression
         return BROWSER_IDENTITY
@@ -34,11 +36,12 @@ class Browser:
         stopped.append(mode)
 async def start(**kwargs):
     return Browser()
+sys.modules['nodriver'] = types.SimpleNamespace(start=start, cdp=types.SimpleNamespace(
+    page=types.SimpleNamespace(add_script_to_evaluate_on_new_document=lambda source, run_immediately=False: iter([{'method': 'noop'}]))))
 async def verification(tab, profile, *, report):
     (profile / 'challenge.png').write_bytes(b'\\x89PNG\\r\\n\\x1a\\nfixture image')
     (profile / 'cookies.json').write_text('private-cookie-fixture')
     return False
-sys.modules['nodriver'] = types.SimpleNamespace(start=start)
 sys.modules['cv2'] = types.SimpleNamespace()
 import challenge_browser
 challenge_browser.click_checkbox_image = verification
@@ -124,10 +127,12 @@ sys.modules['cv2'] = types.SimpleNamespace(IMREAD_GRAYSCALE=0, TM_CCOEFF_NORMED=
     imread=lambda path, mode: None if state['mode'] == 'missing' else image, matchTemplate=lambda *args: None,
     minMaxLoc=lambda matches: (0, state['score'], None, (100, 300)))
 sys.modules['nodriver'] = types.SimpleNamespace()
-def raw_mouse_event(type_, x, y, **kw):
-    return iter([{'method': 'Input.dispatchMouseEvent', 'params': {'type': type_, 'x': x, 'y': y, **kw}}])
+class Stamp(float):
+    pass
 sys.modules['nodriver.cdp'] = types.SimpleNamespace(input_=types.SimpleNamespace(
-    dispatch_mouse_event=raw_mouse_event))
+    TimeSinceEpoch=Stamp,
+    dispatch_mouse_event=lambda type_, x, y, pointer_type=None, **kw: iter([{'method': 'Input.dispatchMouseEvent',
+        'params': {'type': type_, 'x': x, 'y': y, 'pointer_type': pointer_type, **kw}}])))
 import challenge_browser
 challenge_browser.APPROACH_STEP_MIN = 0.0
 challenge_browser.APPROACH_STEP_MAX = 0.0
@@ -144,7 +149,10 @@ class Tab:
         command = next(cdp_object)
         method, params = command['method'], command['params']
         assert method == 'Input.dispatchMouseEvent', method
-        moves.append((params['type'], params['x'], params['y']))
+        # Every event carries a real timestamp and says it came from a mouse pointer.
+        assert isinstance(params.get('timestamp'), float), params
+        assert params.get('pointer_type') == 'mouse', params
+        moves.append((params['type'], params['x'], params['y'], params['timestamp']))
     async def find(self, *args, **kwargs):
         raise AssertionError('verification must not search page text')
 async def run():
@@ -172,12 +180,15 @@ async def run():
         moves.clear()
         assert await challenge_browser.click_checkbox_image(Tab(), Path('/tmp'), report=report) is True
         assert [event for event, *_ in moves] == ['mouseMoved'] * (len(moves) - 2) + ['mousePressed', 'mouseReleased'], moves
-        assert moves[-2:] == [('mousePressed', 140, 320), ('mouseReleased', 140, 320)], moves
+        assert [(t, float(x), float(y)) for t, x, y, *_ in moves[-2:]] == [('mousePressed', 140, 320), ('mouseReleased', 140, 320)], [m[:3] for m in moves[-2:]]
         # The travel starts away from the checkbox and lands on it, on a different path each time.
-        assert moves[0][1:] != (140, 320), moves[0]
-        assert (140, 320) in [point[1:] for point in moves[:-2]], moves
+        assert moves[0][1:3] != (140, 320), moves[0]
+        assert (140, 320) in [(float(x), float(y)) for _, x, y, *_ in moves[:-2]], moves
         assert len(moves) > 8, moves
-        paths.append(tuple((x, y) for _, x, y in moves))
+        # Timestamps never go backwards: events arrive in the order a hand produced them.
+        stamps = [stamp for *_, stamp in moves]
+        assert all(a <= b for a, b in zip(stamps, stamps[1:])), stamps
+        paths.append(tuple((x, y) for _, x, y, _ in moves))
     assert paths[0] != paths[1], 'every click must take its own path'
     assert ('image_click', 'done') in events, events
 asyncio.run(run())
@@ -243,6 +254,8 @@ BROWSER_IDENTITY = browser_identity.USER_AGENT
 class Tab:
     async def get_content(self):
         return '<a href="index.php?cmd=items">items</a>' if state['clicked'] else '<title>Just a moment...</title>'
+    async def send(self, cdp_object):
+        next(cdp_object)
     async def evaluate(self, expression):
         assert expression == 'navigator.userAgent', expression
         return BROWSER_IDENTITY
@@ -257,7 +270,8 @@ class Browser:
         state['stopped'] += 1
 async def start(**kwargs):
     return Browser()
-sys.modules['nodriver'] = types.SimpleNamespace(start=start)
+sys.modules['nodriver'] = types.SimpleNamespace(start=start, cdp=types.SimpleNamespace(
+    page=types.SimpleNamespace(add_script_to_evaluate_on_new_document=lambda source, run_immediately=False: iter([{'method': 'noop'}]))))
 sys.modules['cv2'] = types.SimpleNamespace()
 sys.modules['guide_browser_environment'] = types.SimpleNamespace(prepare_browser_environment=lambda profile: None)
 import challenge_browser

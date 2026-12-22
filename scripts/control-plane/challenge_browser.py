@@ -2,6 +2,7 @@
 
 import asyncio
 import random
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -55,6 +56,60 @@ def _raw_input():
 
 
 MOUSE_INPUT = None
+POINTER_TYPES = None
+# Every dispatched event carries a real, non-decreasing timestamp. Without one the browser
+# stamps each move and the press with the same instant, so the widget sees input too fast and
+# too regular to be a hand — and the challenge reads it as automation.
+INPUT_CLOCK = None
+
+
+def _stamp() -> float:
+    """Seconds since the epoch, never going backwards within one browser run."""
+    global INPUT_CLOCK
+    now = time.time()
+    INPUT_CLOCK = now if INPUT_CLOCK is None else max(now, INPUT_CLOCK)
+    return INPUT_CLOCK
+
+
+def _pointer_type_name(input_) -> str | None:
+    """The CDP pointer_type keyword name, or None when a double does not take one."""
+    try:
+        import inspect
+        parameters = inspect.signature(input_.dispatch_mouse_event).parameters
+    except (TypeError, ValueError):
+        return None
+    return "pointer_type" if "pointer_type" in parameters else None
+
+
+async def _dispatch(tab, type_: str, point: tuple[float, float], **params) -> None:
+    """Send one CDP mouse event, falling back to nodriver's own call when raw input is absent.
+
+    Every event carries a real timestamp, a mouse pointer type and coordinates the page can
+    read: the widget scores how the pointer arrived and the press landed, and events without
+    timing read as machine input.
+    """
+    global MOUSE_INPUT
+    if MOUSE_INPUT is None:
+        MOUSE_INPUT = _raw_input() or False
+    if MOUSE_INPUT:
+        try:
+            global POINTER_TYPES
+            if POINTER_TYPES is None:
+                POINTER_TYPES = _pointer_type_name(MOUSE_INPUT) or False
+            kwargs = dict(params)
+            if POINTER_TYPES:
+                kwargs[POINTER_TYPES] = "mouse"
+            if hasattr(MOUSE_INPUT, "TimeSinceEpoch"):
+                kwargs["timestamp"] = MOUSE_INPUT.TimeSinceEpoch(_stamp())
+            await tab.send(MOUSE_INPUT.dispatch_mouse_event(type_, x=point[0], y=point[1], **kwargs))
+            return
+        except (AttributeError, TypeError, ValueError):
+            # A tab that will not take raw input: keep the click working through the helpers.
+            pass
+    if type_ == "mousePressed":
+        await tab.mouse_click(*point)
+    else:
+        await tab.mouse_move(*point)
 
 
 def _approach(target: tuple[float, float], viewport: tuple[float, float], rng: random.Random):
@@ -70,24 +125,6 @@ def _approach(target: tuple[float, float], viewport: tuple[float, float], rng: r
     mid = (min(max(rng.gauss(target[0], APPROACH_SPREAD), 0.0), width),
            min(max(rng.gauss(target[1], APPROACH_SPREAD / 2), 0.0), height))
     return (start, mid, target)
-
-
-async def _dispatch(tab, type_: str, point: tuple[float, float], **params) -> None:
-    """Send one CDP mouse event, falling back to nodriver's own call when raw input is absent."""
-    global MOUSE_INPUT
-    if MOUSE_INPUT is None:
-        MOUSE_INPUT = _raw_input() or False
-    if MOUSE_INPUT:
-        try:
-            await tab.send(MOUSE_INPUT.dispatch_mouse_event(type_, x=point[0], y=point[1], **params))
-            return
-        except (AttributeError, TypeError, ValueError):
-            # A tab that will not take raw input: keep the click working through the helpers.
-            pass
-    if type_ == "mousePressed":
-        await tab.mouse_click(*point)
-    else:
-        await tab.mouse_move(*point)
 
 
 async def _move_along(tab, path, rng: random.Random) -> None:

@@ -15,6 +15,7 @@ from typing import Literal
 
 import nodriver
 from browser_identity import browser_args as identity_browser_args
+from browser_identity import identity_init_script
 from challenge_browser import verify_until
 from guide_browser_environment import prepare_browser_environment
 from browser_debug import Reporter, debug_step, quiet_report
@@ -165,6 +166,8 @@ async def renew(entry_url: str) -> None:
         report_stage("navigation")
         with debug_step("navigation", report):
             tab = await browser.get(entry_url)
+            await tab.send(nodriver.cdp.page.add_script_to_evaluate_on_new_document(
+                identity_init_script(), run_immediately=True))
         report_stage("account_wait")
         await verify_until_account(tab, profile_directory, VERIFICATION_SECONDS, report)
 

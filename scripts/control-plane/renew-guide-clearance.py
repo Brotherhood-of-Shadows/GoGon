@@ -10,6 +10,7 @@ from pathlib import Path
 
 import nodriver
 from browser_identity import browser_args as identity_browser_args
+from browser_identity import identity_init_script
 from challenge_browser import verify_until
 from guide_browser_environment import prepare_browser_environment
 
@@ -61,6 +62,8 @@ async def renew():
             sandbox=False if os.name == "posix" else True,
         )
         tab = await browser.get(GUIDE_URL)
+        await tab.send(nodriver.cdp.page.add_script_to_evaluate_on_new_document(
+            identity_init_script(), run_immediately=True))
         await verify_until(tab, profile_directory, lambda: guide_is_loaded(tab), VERIFICATION_SECONDS,
                            not_reached="Guide verification did not reach guide content")
 

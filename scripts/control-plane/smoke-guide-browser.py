@@ -10,6 +10,7 @@ import cv2
 import nodriver
 from nodriver.core import util
 from browser_identity import browser_args as identity_browser_args
+from browser_identity import identity_init_script
 from guide_browser_environment import prepare_browser_environment
 
 
@@ -38,6 +39,8 @@ async def main():
             raise
         try:
             tab = await browser.get("data:text/html,<title>guide-browser-ready</title>")
+            await tab.send(nodriver.cdp.page.add_script_to_evaluate_on_new_document(
+                identity_init_script(), run_immediately=True))
             if "guide-browser-ready" not in await tab.get_content():
                 raise RuntimeError("Chromium did not load its smoke page")
         finally:
