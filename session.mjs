@@ -60,6 +60,11 @@ export function currentCredentials() {
 // ---------- Cookie jar ----------
 const jar = new CookieJar();
 let ssoBrowserUserAgent = null;
+// After a failed HuntedCow verification, sign-in pauses so tasks and boot retries do not keep
+// requesting new challenges.
+const SSO_PAUSE_MS = [15, 30, 60, 120, 240].map(minutes => minutes * 60_000);
+let ssoFailures = 0;
+let ssoRetryAt = 0;
 export const nativeFetch = globalThis.fetch;
 export const authedFetch = fetchCookie(nativeFetch, jar);
 
@@ -67,6 +72,61 @@ export const authedFetch = fetchCookie(nativeFetch, jar);
 export async function resetSession() {
   await jar.removeAllCookies();
   ssoBrowserUserAgent = null;
+  ssoFailures = 0;
+  ssoRetryAt = 0;
+}
+
+// ---------- Saved session (AC-AUTH-006) ----------
+let sessionStore = null;
+let lastSaved = null;
+
+/** @param {{ load: Function, save: Function }|null} store - Encrypted storage; null keeps the session in memory only. */
+export function setSessionStore(store) {
+  sessionStore = store;
+  lastSaved = null;
+}
+
+async function addCookies(cookies) {
+  let set = 0;
+  for (const c of cookies) {
+    if (!c || !c.name) continue;
+    const cookieStr = `${c.name}=${c.value}; Domain=${c.domain || 'www.fallensword.com'}; Path=${c.path || '/'}${c.secure ? '; Secure' : ''}`;
+    await jar.setCookie(cookieStr, BASE);
+    set++;
+  }
+  return set;
+}
+
+// Only game cookies are saved; HuntedCow cookies stay in this process. Storage trouble never fails a login.
+async function saveSession(email) {
+  if (!sessionStore || !email) return;
+  try {
+    const cookies = (await jar.getCookies(BASE)).map(c => ({ name: c.key, value: c.value, domain: c.domain, path: c.path, secure: c.secure }));
+    const snapshot = JSON.stringify({ email, cookies });
+    if (snapshot === lastSaved) return;
+    await sessionStore.save({ email, cookies });
+    lastSaved = snapshot;
+  } catch (e) {
+    console.warn(`[GoGon] The game session could not be saved: ${e?.code || e?.name || 'error'}.`);
+  }
+}
+
+/** Resumes this account's saved session into an empty jar; an expired one is discarded. */
+async function resumeSavedSession(email) {
+  if (!sessionStore || (await jar.getCookies(BASE)).length) return false;
+  let saved;
+  try { saved = await sessionStore.load(); } catch {
+    console.warn('[GoGon] The saved game session could not be read; signing in instead.');
+    return false;
+  }
+  if (saved?.email !== email || !(await addCookies(saved.cookies))) return false;
+  if (await isLoggedIn()) {
+    console.log('[GoGon] Resumed the saved game session.');
+    return true;
+  }
+  await jar.removeAllCookies();
+  console.log('[GoGon] The saved game session has expired; signing in.');
+  return false;
 }
 
 // ---------- Utils ----------
@@ -198,7 +258,8 @@ async function postModernSsoForm(url, form, email, password, referer) {
   const passInput = form.querySelector('input[type="password"], input[name*="pass"]');
   data.set(userInput.getAttribute('name') || 'email', email);
   data.set(passInput.getAttribute('name') || 'password', password);
-  for (const input of form.querySelectorAll('input[type="hidden"]')) {
+  // Pre-ticked boxes ("Remember me") are sent as a browser would.
+  for (const input of form.querySelectorAll('input[type="hidden"], input[type="checkbox"][checked]')) {
     const name = input.getAttribute('name');
     if (name) data.set(name, input.getAttribute('value') || '');
   }
@@ -221,6 +282,9 @@ async function applySsoBrowserCookies(credentials) {
 }
 
 async function getSsoEntry(url, renewClearance) {
+  if (Date.now() < ssoRetryAt) {
+    throw new SsoClearanceError(`HuntedCow sign-in is paused until ${new Date(ssoRetryAt).toISOString()} after a failed browser verification.`, 'SSO_PAUSED');
+  }
   const options = { headers: { referer: abs('/index.php') } };
   let entry = await getHtml(url, options, 'sso-entry');
   if (!isCloudflareChallenge(entry.res, entry.html)) return entry;
@@ -250,13 +314,7 @@ export async function loadCookieBootstrap(file = path.resolve(process.cwd(), 'co
     const raw = await fs.readFile(file, 'utf8');
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return false;
-    let set = 0;
-    for (const c of arr) {
-      if (!c || !c.name) continue;
-      const cookieStr = `${c.name}=${c.value}; Domain=${c.domain || 'www.fallensword.com'}; Path=${c.path || '/'}${c.secure ? '; Secure' : ''}`;
-      await jar.setCookie(cookieStr, BASE);
-      set++;
-    }
+    const set = await addCookies(arr);
     if (set > 0 && isLoginDebug()) console.warn(`[login-debug] Bootstrap de ${set} cookies aplicado do arquivo ${file}`);
     return set > 0;
   } catch (e) {
@@ -285,7 +343,22 @@ export async function login(email = currentCredentials().email,
                             password = currentCredentials().password,
                             { useBootstrap = true, renewClearance = renewSsoClearance } = {}) {
   if (!email || !password) throw new Error('Credentials missing: define GG_EMAIL and GG_PASSWORD in .env or activate an account profile');
+  try {
+    const ok = (useBootstrap && await resumeSavedSession(email)) || await signIn(email, password, { useBootstrap, renewClearance });
+    ssoFailures = 0;
+    ssoRetryAt = 0;
+    await saveSession(email);
+    return ok;
+  } catch (e) {
+    if (e instanceof SsoClearanceError) {
+      if (e.code !== 'SSO_PAUSED') ssoRetryAt = Date.now() + SSO_PAUSE_MS[Math.min(ssoFailures++, SSO_PAUSE_MS.length - 1)];
+      e.retryAt = ssoRetryAt;
+    }
+    throw e;
+  }
+}
 
+async function signIn(email, password, { useBootstrap, renewClearance }) {
   // 0) Tenta bootstrap de cookies (se existir)
   if (useBootstrap) await loadCookieBootstrap().catch(() => {});
   if (await isLoggedIn()) {
@@ -421,12 +494,18 @@ export async function login(email = currentCredentials().email,
   throw new Error('Authentication failed: no game session (#pCC) after SSO.');
 }
 
+let signingIn = null; // concurrent requests share one re-login instead of each opening a browser
+
 export async function ensureLogin(
   email = currentCredentials().email,
   password = currentCredentials().password
 ) {
   const ok = await isLoggedIn();
-  if (ok) return LOG('login', `Account logged in`);
+  if (ok) {
+    await saveSession(email); // the game may have refreshed its cookies
+    return LOG('login', `Account logged in`);
+  }
   LOG('login', 'Session expired or invalid; re-authenticating'); // AC-AUTH-002
-  return await login(email, password);
+  signingIn ??= login(email, password).finally(() => { signingIn = null; });
+  return await signingIn;
 }

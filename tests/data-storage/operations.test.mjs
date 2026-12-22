@@ -96,13 +96,13 @@ test('AC-DATA-001: the project migrations create the expected tables, once per p
     assert.equal(db.initDatabase(), db.initDatabase(), 'concurrent callers share one migration run');
     const client = await db.getConnection();
     for (const t of ['key_value_store', 'items', 'creatures', 'master_realms', 'realms', 'relics', 'schema_migrations',
-        'config_overrides', 'module_preferences', 'account_profiles', 'audit_events',
+        'config_overrides', 'module_preferences', 'account_profiles', 'audit_events', 'game_session',
         'quests', 'realm_creatures', 'creature_drops', 'catalog_runs', 'catalog_observations', 'catalog_entities',
         'catalog_guide_state', 'catalog_guide_ids', 'catalog_guide_usage', 'catalog_relay_tokens', 'catalog_guide_leases',
         'notification_outbox']) {
         assert.ok(await tableExists(client, t), `missing table ${t}`);
     }
-    assert.deepEqual(await versions(client), ['001_initial_schema.sql', '002_control_plane.sql', '003_catalog_sync.sql', '004_serving_relations.mjs', '005_catalog_key_width.sql', '006_catalog_discovery.sql', '007_catalog_discovery_columns.mjs', '008_catalog_relay.sql', '009_guide_repeated_page.mjs', '010_guide_full_index_scan.sql', '011_master_realm_connections.mjs', '012_media_host.mjs', '013_guide_weekly_full_pass.sql', '014_notification_outbox.sql', '015_outbox_account_identity.mjs', '016_guide_entity_completeness.mjs', '017_catalog_completeness_reason_width.sql', '018_catalog_manual_entries.sql', '019_catalog_editing.mjs', '020_catalog_field_states.sql', '021_item_discovery.mjs', '022_item_request_diagnostics.mjs', '023_catalog_browse_columns.mjs']);
+    assert.deepEqual(await versions(client), ['001_initial_schema.sql', '002_control_plane.sql', '003_catalog_sync.sql', '004_serving_relations.mjs', '005_catalog_key_width.sql', '006_catalog_discovery.sql', '007_catalog_discovery_columns.mjs', '008_catalog_relay.sql', '009_guide_repeated_page.mjs', '010_guide_full_index_scan.sql', '011_master_realm_connections.mjs', '012_media_host.mjs', '013_guide_weekly_full_pass.sql', '014_notification_outbox.sql', '015_outbox_account_identity.mjs', '016_guide_entity_completeness.mjs', '017_catalog_completeness_reason_width.sql', '018_catalog_manual_entries.sql', '019_catalog_editing.mjs', '020_catalog_field_states.sql', '021_item_discovery.mjs', '022_item_request_diagnostics.mjs', '023_catalog_browse_columns.mjs', '024_game_session.sql']);
 });
 
 // --- AC-DATA-002: FIFO lists -----------------------------------------------------------------------

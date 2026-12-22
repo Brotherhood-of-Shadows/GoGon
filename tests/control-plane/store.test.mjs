@@ -14,7 +14,7 @@ const newKey = () => crypto.randomBytes(32).toString('base64');
 const EMAIL = 'profile-owner@example.test';
 const PASSWORD = 'profile-password-fixture-1';
 const WEBHOOK = 'https://discord.com/api/webhooks/123456789012345678/store-fixture-token-abcdefgh';
-const CONTROL_TABLES = ['config_overrides', 'module_preferences', 'account_profiles', 'audit_events'];
+const CONTROL_TABLES = ['config_overrides', 'module_preferences', 'account_profiles', 'audit_events', 'game_session'];
 
 /** Every stored value in the control-plane tables, as one string (what a dump of the database would hold). */
 async function dump(db) {
@@ -135,6 +135,25 @@ test('CTRL-TASK-002 key rotation: every secret is re-sealed with the new key in 
     for (const secret of [EMAIL, PASSWORD, 'discord-token-fixture']) assert.ok(!after.includes(secret), 'ciphertext only after rotation');
     assert.notEqual(after, before);
     await assert.rejects(() => rotateEncryptionKey({ client: db, currentKey: key2 }), /PREVIOUS/);
+});
+
+test('AC-AUTH-006: the saved game session is one encrypted row that survives key rotation', async () => {
+    const db = await freshClient();
+    const oldKey = newKey();
+    const store = createControlStore(db, createKeyring(oldKey));
+    assert.equal(await store.loadGameSession(), null);
+    const saved = { email: EMAIL, cookies: [{ name: 'fsId', value: 'cookie-fixture', domain: 'www.fallensword.com', path: '/', secure: true }] };
+    await store.saveGameSession({ email: 'other@example.test', cookies: [] });
+    await store.saveGameSession(saved);
+    assert.deepEqual(await store.loadGameSession(), saved);
+    assert.equal((await db.query('SELECT COUNT(*) AS n FROM game_session'))[0].n, 1);
+    const stored = await dump(db);
+    for (const secret of [EMAIL, 'cookie-fixture', 'fsId']) assert.ok(!stored.includes(secret));
+
+    const key2 = newKey();
+    await rotateEncryptionKey({ client: db, currentKey: key2, previousKey: oldKey });
+    assert.deepEqual(await createControlStore(db, createKeyring(key2)).loadGameSession(), saved);
+    await assert.rejects(() => store.loadGameSession(), /unknown key/);
 });
 
 test('CTRL-TASK-002 key rotation: a wrong previous key changes nothing', async () => {

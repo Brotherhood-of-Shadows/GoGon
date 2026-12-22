@@ -2,6 +2,7 @@
 .env
 .env.local
 .env.*.local
+cookies.bootstrap.json
 
 # Database files
 _gg_data/database/*.db

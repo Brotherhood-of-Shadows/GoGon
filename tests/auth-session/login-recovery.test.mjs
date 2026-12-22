@@ -21,6 +21,8 @@ process.env.GG_UA = 'gogon-test-ua';
 const fake = installFakeFetch();
 const session = await import('../../session.mjs');
 const utils = await import('../../utils.js');
+const { SsoClearanceError } = await import('../../ssoClearance.mjs');
+const { loginBeforeDelivery } = await import('../../bootLogin.mjs');
 const { RETRY_DELAY } = await import('../../webhooks.js');
 
 const tmp = mkdtempSync(path.join(tmpdir(), 'gg-auth-'));
@@ -132,7 +134,7 @@ test('Cloudflare-challenged SSO renews browser clearance and follows the current
             assert.equal(cookieOf(req, 'cf_clearance'), 'clearance-fixture');
             assert.equal(cookieOf(req, 'hcs_session_key'), 'session-fixture');
             assert.equal(req.headers.get('user-agent'), 'Chromium fixture');
-            return { url: `${SSO}/account?session=fixture`, body: '<form id="m-login-form" action="/auth" method="post"><input type="email" name="email"><input type="password" name="password"></form>' };
+            return { url: `${SSO}/account?session=fixture`, body: '<form id="m-login-form" action="/auth" method="post"><input type="email" name="email"><input type="password" name="password"><input type="checkbox" name="rememberlogin" value="1" checked></form>' };
         }
         if (url.origin === SSO && url.pathname === '/auth' && req.method === 'POST') {
             assert.equal(req.headers.get('accept'), 'application/json');
@@ -140,6 +142,7 @@ test('Cloudflare-challenged SSO renews browser clearance and follows the current
             assert.equal(req.headers.get('origin'), SSO);
             assert.equal(req.rawBody?.get('email'), EMAIL);
             assert.equal(req.rawBody?.get('password'), PASSWORD);
+            assert.equal(req.rawBody?.get('rememberlogin'), '1');
             providerAuthenticated = true;
             return { json: { success: true, redirect: '/account' } };
         }
@@ -330,6 +333,102 @@ test('AC-AUTH-004: a missing or invalid bootstrap file is ignored', async () => 
     assert.equal(await session.loadCookieBootstrap(bad), false);
     writeFileSync(bad, '{"not":"a list"}');
     assert.equal(await session.loadCookieBootstrap(bad), false);
+});
+
+// --- AC-AUTH-006 -------------------------------------------------------------------------------------
+
+/** An in-memory session store; null when nothing is saved. */
+function memoryStore(saved = null) {
+    const store = { saved, saves: 0, load: async () => store.saved, save: async value => { store.saved = value; store.saves++; } };
+    return store;
+}
+const ssoCalls = () => fake.calls.filter(c => c.url.startsWith(SSO)).length;
+const challenged = req => (new URL(req.url).origin === SSO
+    ? { status: 403, headers: { 'cf-mitigated': 'challenge' }, body: 'Just a moment' } : route(req));
+
+test('AC-AUTH-006: a restart resumes the saved session without contacting HuntedCow', async t => {
+    t.after(() => session.setSessionStore(null));
+    const store = memoryStore();
+    session.setSessionStore(store);
+    expireSession();
+    await session.resetSession();
+    await captureConsole(() => session.login(EMAIL, PASSWORD));
+    assert.equal(store.saved.email, EMAIL);
+    assert.deepEqual(store.saved.cookies.map(c => [c.name, c.value]), [['sess', validSession]]);
+    await captureConsole(() => session.ensureLogin(EMAIL, PASSWORD));
+    assert.equal(store.saves, 1, 'unchanged cookies are not written again');
+
+    await session.resetSession(); // a new process starts with an empty jar
+    fake.calls.length = 0;
+    const { value } = await captureConsole(() => session.login(EMAIL, PASSWORD));
+    assert.equal(value, true);
+    assert.equal(ssoCalls(), 0);
+});
+
+test('AC-AUTH-006: an expired, foreign or unreadable saved session falls back to a normal sign-in', async t => {
+    t.after(() => session.setSessionStore(null));
+    const cookies = [{ name: 'sess', value: 'old', domain: 'www.fallensword.com', path: '/' }];
+    for (const [store, sent] of [
+        [memoryStore({ email: EMAIL, cookies }), true],
+        [memoryStore({ email: 'other@example.test', cookies }), false],
+        [{ ...memoryStore(), load: async () => { throw new Error('secret-detail'); }, save: async () => { throw new Error('secret-detail'); } }, false],
+    ]) {
+        expireSession();
+        await session.resetSession();
+        fake.calls.length = 0;
+        session.setSessionStore(store);
+        const { value, lines } = await captureConsole(() => session.login(EMAIL, PASSWORD));
+        assert.equal(value, true);
+        assert.ok(ssoCalls() > 0);
+        assert.equal(fake.calls.some(c => cookieOf(c, 'sess') === 'old'), sent);
+        assert.ok(!lines.join().includes('secret-detail'));
+    }
+});
+
+test('AC-AUTH-007: a failed browser verification pauses sign-in, lengthens each time, and clears on reset', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    expireSession();
+    await session.resetSession();
+    fake.setHandler(challenged);
+    let browsers = 0;
+    const attempt = async () => (await captureConsole(() => session.login(EMAIL, PASSWORD, {
+        renewClearance: async () => { browsers++; throw new SsoClearanceError('not completed'); },
+    }))).error;
+    assert.equal((await attempt()).retryAt, Date.now() + 15 * 60_000);
+    const before = ssoCalls();
+    assert.equal((await attempt()).code, 'SSO_PAUSED');
+    assert.equal(browsers, 1);
+    assert.equal(ssoCalls(), before, 'HuntedCow is not contacted during the pause');
+    t.mock.timers.tick(15 * 60_000);
+    assert.equal((await attempt()).retryAt, Date.now() + 30 * 60_000);
+    assert.equal(browsers, 2);
+    await session.resetSession();
+    await attempt();
+    assert.equal(browsers, 3, 'an account switch may try at once');
+    await session.resetSession();
+});
+
+test('AC-AUTH-007: concurrent requests share one re-login', async () => {
+    expireSession();
+    await session.resetSession();
+    await captureConsole(() => Promise.all([1, 2, 3].map(() => session.ensureLogin(EMAIL, PASSWORD))));
+    assert.equal(fake.calls.filter(c => c.url === `${SSO}/login`).length, 1);
+});
+
+test('AC-AUTH-007: boot waits out a failed verification instead of exiting; other failures still exit', async () => {
+    const waits = [];
+    const started = [];
+    let tries = 0;
+    const boot = login => loginBeforeDelivery({ email: EMAIL, password: PASSWORD, login, ensureLogin: async () => {},
+        startOutbox: async () => { started.push(tries); }, log: () => {}, wait: async ms => { waits.push(ms); } });
+    await boot(async () => {
+        if (++tries < 3) throw Object.assign(new SsoClearanceError('challenge'), { retryAt: Date.now() + 60_000 });
+        return true;
+    });
+    assert.deepEqual(started, [3]);
+    assert.equal(waits.length, 2);
+    assert.ok(waits.every(ms => ms > 50_000 && ms <= 60_000));
+    await assert.rejects(boot(async () => { throw new Error('Authentication failed'); }), /Authentication failed/);
 });
 
 // --- AC-AUTH-005 -------------------------------------------------------------------------------------

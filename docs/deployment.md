@@ -42,7 +42,28 @@ in the dashboard Settings tab; it is not a bootstrap `.env` requirement.
 When HuntedCow challenges game SSO, the container uses the same temporary VPS Chromium verification
 environment as Guide discovery. It keeps the resulting HuntedCow cookies and matching User-Agent only
 in the running process, then submits the account form and follows the game redirect. A verification
-failure stops boot with a HuntedCow browser error; it does not mean the account password was rejected.
+failure is logged as a HuntedCow browser error; it does not mean the account password was rejected.
+Sign-in then pauses for 15 minutes, doubling to at most 4 hours while it keeps failing. Boot waits in the
+same process (the dashboard and bot start once signed in); restarting the container tries again at once.
+
+The game session itself is kept across restarts: after each validated login its game cookies are saved in
+MySQL (`game_session`), encrypted with `GG_CONTROL_ENCRYPTION_KEY` and tied to the account. Boot resumes
+them when the game still accepts them (the game issues them for 7 days, owner capture 2026-12-22) and only otherwise signs in through HuntedCow.
+
+To supply a session yourself, sign in to the game in a browser **with the same account as the active GoGon
+profile** (GoGon does not check whose session it is) and put its `fsId` and `fsSessionKey` cookies in
+`cookies.bootstrap.json` next to `compose.yaml`:
+`[{"name": "fsId", "value": "...", "domain": ".fallensword.com", "secure": true}, {"name": "fsSessionKey", "value": "...", "domain": ".fallensword.com", "secure": true}]`.
+Do not log out in that browser afterwards. Treat the file like a password. Mount it with a `compose.override.yaml`, readable by the container's user (UID 1000):
+
+```yaml
+services:
+  gogon:
+    volumes:
+      - ./cookies.bootstrap.json:/app/cookies.bootstrap.json:ro
+```
+
+Once GoGon has signed in, the saved session replaces it; remove both files.
 Timeout errors include the last browser stage (startup, navigation, verification, account-form wait,
 or result extraction) and the last recognized page category when available. These labels contain no
 cookies, credentials, page content or token-bearing URLs. A successful manual login elsewhere makes a

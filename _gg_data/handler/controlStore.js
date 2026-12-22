@@ -43,8 +43,12 @@ const SQL = {
     setActive: 'UPDATE account_profiles SET active = 1 WHERE id = ?',
     getActive: 'SELECT id, label FROM account_profiles WHERE active = 1 ORDER BY updated_at DESC LIMIT 1',
     lockSecrets: 'SELECT id, email_ciphertext, password_ciphertext FROM account_profiles FOR UPDATE',
+    getSession: 'SELECT ciphertext FROM game_session WHERE id = 1',
+    lockSession: 'SELECT ciphertext FROM game_session WHERE id = 1 FOR UPDATE',
+    saveSession: 'REPLACE INTO game_session (id, ciphertext, updated_at) VALUES (1, ?, ?)',
 };
 
+const SESSION_AAD = 'game-session';
 const nowIso = () => new Date().toISOString();
 const labelError = () => Object.assign(new Error('A profile with this label already exists.'), { field: 'label' });
 
@@ -177,6 +181,17 @@ export function createControlStore(db, keyring) {
             };
         },
 
+        /** The last saved game session, or null when there is none. Throws when it cannot be decrypted. */
+        async loadGameSession() {
+            const [row] = await db.query(SQL.getSession);
+            return row ? JSON.parse(keyring.open(row.ciphertext, SESSION_AAD)) : null;
+        },
+
+        /** Replaces the saved game session ({ email, cookies }), sealed. */
+        async saveGameSession(saved) {
+            await db.query(SQL.saveSession, [keyring.seal(JSON.stringify(saved), SESSION_AAD), nowIso()]);
+        },
+
         /** Marks one profile active (or none with null) atomically; at most one is ever active. */
         async setActiveProfile(id) {
             await db.transaction(async tx => {
@@ -203,6 +218,9 @@ export function createControlStore(db, keyring) {
                     if (!Number(row.encrypted)) continue;
                     await tx.query(SQL.upsertOverride, [row.key, keyring.seal(keyring.open(row.value, overrideAad(row.key)), overrideAad(row.key)), 1, at]);
                     result.overrides++;
+                }
+                for (const row of await tx.query(SQL.lockSession)) {
+                    await tx.query(SQL.saveSession, [keyring.seal(keyring.open(row.ciphertext, SESSION_AAD), SESSION_AAD), at]);
                 }
                 await audit({ action: 'keys.rotate', subject: 'encryption-key', detail: { keyId: keyring.currentKeyId, ...result } }, tx);
                 return result;
