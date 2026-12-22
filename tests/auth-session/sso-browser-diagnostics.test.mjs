@@ -129,13 +129,18 @@ sys.modules['cv2'] = types.SimpleNamespace(IMREAD_GRAYSCALE=0, TM_CCOEFF_NORMED=
 sys.modules['nodriver'] = types.SimpleNamespace()
 class Stamp(float):
     pass
-sys.modules['nodriver.cdp'] = types.SimpleNamespace(input_=types.SimpleNamespace(
-    TimeSinceEpoch=Stamp,
-    dispatch_mouse_event=lambda type_, x, y, pointer_type=None, **kw: iter([{'method': 'Input.dispatchMouseEvent',
-        'params': {'type': type_, 'x': x, 'y': y, 'pointer_type': pointer_type, **kw}}])))
+sys.modules['nodriver.cdp'] = types.SimpleNamespace(
+    input_=types.SimpleNamespace(
+        TimeSinceEpoch=Stamp,
+        dispatch_mouse_event=lambda type_, x, y, pointer_type=None, **kw: iter([{'method': 'Input.dispatchMouseEvent',
+            'params': {'type': type_, 'x': x, 'y': y, 'pointer_type': pointer_type, **kw}}])),
+    runtime=types.SimpleNamespace(
+        evaluate=lambda expression, return_by_value=False: iter([{'method': 'Runtime.evaluate',
+            'params': {'expression': expression, 'returnByValue': return_by_value}}])))
 import challenge_browser
-challenge_browser.APPROACH_STEP_MIN = 0.0
-challenge_browser.APPROACH_STEP_MAX = 0.0
+challenge_browser.APPROACH_EASE_MIN = 0.3
+challenge_browser.APPROACH_EASE_MAX = 0.75
+challenge_browser.APPROACH_SETTLE_SECONDS = (0.0, 0.0)
 def report(operation, event):
     events.append((operation, event))
 class Tab:
@@ -148,6 +153,9 @@ class Tab:
     async def send(self, cdp_object):
         command = next(cdp_object)
         method, params = command['method'], command['params']
+        if method == 'Runtime.evaluate':
+            # The double page runs at 1.5 physical pixels per CSS pixel.
+            return {'result': {'value': 1.5}}
         assert method == 'Input.dispatchMouseEvent', method
         # Every event carries a real timestamp and says it came from a mouse pointer.
         assert isinstance(params.get('timestamp'), float), params
@@ -180,10 +188,12 @@ async def run():
         moves.clear()
         assert await challenge_browser.click_checkbox_image(Tab(), Path('/tmp'), report=report) is True
         assert [event for event, *_ in moves] == ['mouseMoved'] * (len(moves) - 2) + ['mousePressed', 'mouseReleased'], moves
-        assert [(t, float(x), float(y)) for t, x, y, *_ in moves[-2:]] == [('mousePressed', 140, 320), ('mouseReleased', 140, 320)], [m[:3] for m in moves[-2:]]
+        # The screenshot point is divided by the 1.5 pixel ratio into CSS space (140,320) -> (93.3,213.3).
+        assert [(t, round(float(x), 1), round(float(y), 1)) for t, x, y, *_ in moves[-2:]] \
+            == [('mousePressed', 93.3, 213.3), ('mouseReleased', 93.3, 213.3)], [m[:3] for m in moves[-2:]]
         # The travel starts away from the checkbox and lands on it, on a different path each time.
-        assert moves[0][1:3] != (140, 320), moves[0]
-        assert (140, 320) in [(float(x), float(y)) for _, x, y, *_ in moves[:-2]], moves
+        assert moves[0][1:3] != (140 / 1.5, 320 / 1.5), moves[0]
+        assert (round(140 / 1.5, 1), round(320 / 1.5, 1)) == [(round(float(x), 1), round(float(y), 1)) for _, x, y, *_ in moves[:-2]][-1], moves
         assert len(moves) > 8, moves
         # Timestamps never go backwards: events arrive in the order a hand produced them.
         stamps = [stamp for *_, stamp in moves]

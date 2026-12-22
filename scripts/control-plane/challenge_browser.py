@@ -30,10 +30,13 @@ AFTER_CLICK_SECONDS = 20
 # pointer reached the checkbox, and a fixed straight-line move repeated on every retry is itself
 # a signal. The last move always lands on the checkbox centre, since the click is dispatched at
 # those coordinates and a human pressing at a stray point would miss the box.
-APPROACH_MOVES = (4, 9)
+APPROACH_MOVES = (9, 18)
 APPROACH_SPREAD = 420
-APPROACH_STEP_MIN = 0.006
-APPROACH_STEP_MAX = 0.034
+# The pointer eases into the checkbox with a slow, near-settling final approach, the way a hand
+# corrects its aim; a constant-speed glide straight onto the box reads as scripted.
+APPROACH_EASE_MIN = 0.3
+APPROACH_EASE_MAX = 0.75
+APPROACH_SETTLE_SECONDS = (0.06, 0.16)
 CLICK_PAUSE_SECONDS = (0.10, 0.28)
 PRESS_SECONDS = (0.05, 0.13)
 
@@ -128,17 +131,55 @@ def _approach(target: tuple[float, float], viewport: tuple[float, float], rng: r
 
 
 async def _move_along(tab, path, rng: random.Random) -> None:
-    """Travel ``path`` in randomized segments, each leg ending exactly on the next point."""
+    """Travel ``path`` in randomized segments, each leg ending exactly on the next point.
+
+    The inter-event dwell varies per event and the final leg slows as it nears the checkbox:
+    hands decelerate onto their target, and a perfectly even cadence reads as a metronome.
+    """
     cursor = path[0]
-    for point in path[1:]:
-        dwell = rng.uniform(APPROACH_STEP_MIN, APPROACH_STEP_MAX)
+    legs = list(path[1:])
+    for leg, point in enumerate(legs):
         origin = cursor
         steps = rng.randint(*APPROACH_MOVES)
+        final = leg == len(legs) - 1
+        # One ease exponent per leg: the whole leg decelerates coherently into its point. An
+        # exponent of exactly 0 would flatten the curve to nothing, so ease into every leg.
+        ease = rng.uniform(APPROACH_EASE_MIN, APPROACH_EASE_MAX) if final else rng.uniform(0.05, 0.25)
         for step in range(1, steps + 1):
-            cursor = (origin[0] + (point[0] - origin[0]) * step / steps,
-                      origin[1] + (point[1] - origin[1]) * step / steps)
+            eased = 1 - (1 - step / steps) ** ease
+            cursor = (origin[0] + (point[0] - origin[0]) * eased,
+                      origin[1] + (point[1] - origin[1]) * eased)
             await _dispatch(tab, "mouseMoved", cursor)
-            await asyncio.sleep(dwell)
+            if final:
+                # The last stretch before the pause crawls, like a hand settling on the target.
+                tail = (steps - step) / steps
+                await asyncio.sleep(rng.uniform(0.012, 0.030) + tail * rng.uniform(0.03, 0.08))
+            else:
+                await asyncio.sleep(rng.uniform(0.008, 0.032))
+        if final:
+            await asyncio.sleep(rng.uniform(*APPROACH_SETTLE_SECONDS))
+
+
+async def _device_pixel_ratio(tab) -> float:
+    """The page's device pixel ratio, so an image-space point maps to CSS pointer coordinates.
+
+    ``tab.save_screenshot`` captures physical pixels while CDP mouse coordinates are CSS
+    pixels, so on a HiDPI display the matched point must be divided by the ratio or the press
+    lands past the checkbox. Falls back to 1.0 when the read fails.
+    """
+    try:
+        from nodriver.cdp import runtime
+        response = await tab.send(runtime.evaluate("window.devicePixelRatio", return_by_value=True))
+        value = response[0] if isinstance(response, tuple) else response
+        value = getattr(value, "value", value)
+        if isinstance(value, dict):
+            value = value["result"]["value"]
+        ratio = float(value)
+        if ratio >= 1.0:
+            return ratio
+    except Exception:
+        pass
+    return 1.0
 
 
 async def click_checkbox_image(tab, profile_directory: Path, *, report: Reporter = quiet_report) -> bool:
@@ -147,6 +188,10 @@ async def click_checkbox_image(tab, profile_directory: Path, *, report: Reporter
     if point is None:
         return False
     with debug_step("image_click", report):
+        # The match point is in screenshot pixels; convert to the CSS pixel space CDP input
+        # expects before travelling, so the press lands on the checkbox at any pixel ratio.
+        ratio = await _device_pixel_ratio(tab)
+        point = (point[0] / ratio, point[1] / ratio)
         # Travel from a random place to the checkbox, pause, press, release. A click with no
         # movement, or one that repeats the same path every retry, reads as automation.
         rng = random.Random()
