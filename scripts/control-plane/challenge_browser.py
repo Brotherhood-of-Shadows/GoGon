@@ -1,6 +1,7 @@
 """Shared Cloudflare checkbox verification for the Guide and HuntedCow browsers."""
 
 import asyncio
+import random
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -24,10 +25,116 @@ MATCH_THRESHOLD = 0.75
 POLL_SECONDS = 1.5
 MAX_CLICKS = 2
 AFTER_CLICK_SECONDS = 20
+# The pointer travel, so no two verification clicks share a path: Cloudflare scores how the
+# pointer reached the checkbox, and a fixed straight-line move repeated on every retry is itself
+# a signal. The last move always lands on the checkbox centre, since the click is dispatched at
+# those coordinates and a human pressing at a stray point would miss the box.
+APPROACH_MOVES = (4, 9)
+APPROACH_SPREAD = 420
+APPROACH_STEP_MIN = 0.006
+APPROACH_STEP_MAX = 0.034
+CLICK_PAUSE_SECONDS = (0.10, 0.28)
+PRESS_SECONDS = (0.05, 0.13)
 
 
 def _no_stage(stage: str) -> None:
     """Callers without stage reporting stay quiet."""
+
+
+def _raw_input():
+    """The CDP mouse-event builder, or None when this environment has no nodriver to build one.
+
+    Resolved on first use, not at import: a caller may install its own nodriver double after
+    this module is already imported.
+    """
+    try:
+        from nodriver.cdp import input_
+    except ImportError:
+        return None
+    return input_
+
+
+MOUSE_INPUT = None
+
+
+def _approach(target: tuple[float, float], viewport: tuple[float, float], rng: random.Random):
+    """A random walk that ends on ``target``: the pointer drifts, then settles on the checkbox.
+
+    Every leg interpolates from where the pointer already is, so no two verification clicks
+    replay the same coordinates. The last point is the checkbox centre: the press is dispatched
+    there, and a human pressing at a stray point would miss the box.
+    """
+    width, height = viewport
+    start = (rng.uniform(0.05, 0.95) * width, rng.uniform(0.05, 0.95) * height)
+    # One random side point keeps the travel off a straight line before the final approach.
+    mid = (min(max(rng.gauss(target[0], APPROACH_SPREAD), 0.0), width),
+           min(max(rng.gauss(target[1], APPROACH_SPREAD / 2), 0.0), height))
+    return (start, mid, target)
+
+
+async def _dispatch(tab, type_: str, point: tuple[float, float], **params) -> None:
+    """Send one CDP mouse event, falling back to nodriver's own call when raw input is absent."""
+    global MOUSE_INPUT
+    if MOUSE_INPUT is None:
+        MOUSE_INPUT = _raw_input() or False
+    if MOUSE_INPUT:
+        try:
+            await tab.send(MOUSE_INPUT.dispatch_mouse_event(type_, x=point[0], y=point[1], **params))
+            return
+        except (AttributeError, TypeError, ValueError):
+            # A tab that will not take raw input: keep the click working through the helpers.
+            pass
+    if type_ == "mousePressed":
+        await tab.mouse_click(*point)
+    else:
+        await tab.mouse_move(*point)
+
+
+async def _move_along(tab, path, rng: random.Random) -> None:
+    """Travel ``path`` in randomized segments, each leg ending exactly on the next point."""
+    cursor = path[0]
+    for point in path[1:]:
+        dwell = rng.uniform(APPROACH_STEP_MIN, APPROACH_STEP_MAX)
+        origin = cursor
+        steps = rng.randint(*APPROACH_MOVES)
+        for step in range(1, steps + 1):
+            cursor = (origin[0] + (point[0] - origin[0]) * step / steps,
+                      origin[1] + (point[1] - origin[1]) * step / steps)
+            await _dispatch(tab, "mouseMoved", cursor)
+            await asyncio.sleep(dwell)
+
+
+async def click_checkbox_image(tab, profile_directory: Path, *, report: Reporter = quiet_report) -> bool:
+    """Click the checkbox when a template matches; return whether a click happened."""
+    point = await locate_checkbox(tab, profile_directory, report=report)
+    if point is None:
+        return False
+    with debug_step("image_click", report):
+        # Travel from a random place to the checkbox, pause, press, release. A click with no
+        # movement, or one that repeats the same path every retry, reads as automation.
+        rng = random.Random()
+        await _move_along(tab, _approach(point, await _viewport(tab), rng), rng)
+        await asyncio.sleep(rng.uniform(*CLICK_PAUSE_SECONDS))
+        await _dispatch(tab, "mousePressed", point, button="left", buttons=1, click_count=1)
+        await asyncio.sleep(rng.uniform(*PRESS_SECONDS))
+        await _dispatch(tab, "mouseReleased", point, button="left", buttons=0, click_count=1)
+    return True
+
+
+async def _viewport(tab) -> tuple[float, float]:
+    """The page viewport the pointer coordinates live in, so a failed read never loses the click."""
+    try:
+        result = await tab.evaluate("({ width: window.innerWidth, height: window.innerHeight })")
+        value = result[0].get("value") if isinstance(result, list) else result
+        if isinstance(value, dict):
+            width = float(value["width"])
+            height = float(value["height"])
+            if width > 0 and height > 0:
+                return width, height
+    except Exception:
+        pass
+    # The launch window is 1280x900, so a failed read still keeps the approach inside the page.
+    return 1280, 900
 
 
 async def locate_checkbox(tab, profile_directory: Path, *, report: Reporter = quiet_report):
@@ -54,16 +161,6 @@ async def locate_checkbox(tab, profile_directory: Path, *, report: Reporter = qu
             if score >= MATCH_THRESHOLD and (best is None or score > best[0]):
                 best = (score, position[0] + template.shape[1] // 2, position[1] + template.shape[0] // 2)
     return None if best is None else best[1:]
-
-
-async def click_checkbox_image(tab, profile_directory: Path, *, report: Reporter = quiet_report) -> bool:
-    """Click the checkbox when a template matches; return whether a click happened."""
-    point = await locate_checkbox(tab, profile_directory, report=report)
-    if point is None:
-        return False
-    with debug_step("image_click", report):
-        await tab.mouse_click(*point)
-    return True
 
 
 async def verify_until(tab, profile_directory: Path, is_loaded: Callable[[], Awaitable[bool]], seconds: float, *,

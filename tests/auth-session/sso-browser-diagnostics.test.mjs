@@ -111,19 +111,26 @@ with tempfile.TemporaryDirectory() as directory:
   assert.match(verification, /SSO_DEBUG:failure_image_saved:observed:/);
 });
 
-test('shared checkbox step reports interruptions, clicks a matched centre and never searches page text', () => {
+test('shared checkbox step reports interruptions, travels a random path to the matched centre and never searches page text', () => {
   const script = `
 import asyncio, sys, types
 from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, 'scripts/control-plane')
-events, clicks = [], []
+events, moves = [], []
 state = {'mode': 'screenshot', 'score': 0.1}
 image = types.SimpleNamespace(shape=(40, 80))
 sys.modules['cv2'] = types.SimpleNamespace(IMREAD_GRAYSCALE=0, TM_CCOEFF_NORMED=0,
     imread=lambda path, mode: None if state['mode'] == 'missing' else image, matchTemplate=lambda *args: None,
     minMaxLoc=lambda matches: (0, state['score'], None, (100, 300)))
+sys.modules['nodriver'] = types.SimpleNamespace()
+def raw_mouse_event(type_, x, y, **kw):
+    return iter([{'method': 'Input.dispatchMouseEvent', 'params': {'type': type_, 'x': x, 'y': y, **kw}}])
+sys.modules['nodriver.cdp'] = types.SimpleNamespace(input_=types.SimpleNamespace(
+    dispatch_mouse_event=raw_mouse_event))
 import challenge_browser
+challenge_browser.APPROACH_STEP_MIN = 0.0
+challenge_browser.APPROACH_STEP_MAX = 0.0
 def report(operation, event):
     events.append((operation, event))
 class Tab:
@@ -131,8 +138,13 @@ class Tab:
         assert format == 'png', format
         if state['mode'] == 'screenshot':
             await asyncio.Future()
-    async def mouse_click(self, x, y):
-        clicks.append((x, y))
+    async def evaluate(self, expression):
+        return [{'value': {'width': 1280, 'height': 900}}]
+    async def send(self, cdp_object):
+        command = next(cdp_object)
+        method, params = command['method'], command['params']
+        assert method == 'Input.dispatchMouseEvent', method
+        moves.append((params['type'], params['x'], params['y']))
     async def find(self, *args, **kwargs):
         raise AssertionError('verification must not search page text')
 async def run():
@@ -152,11 +164,21 @@ async def run():
         raise AssertionError('missing image was ignored')
     state['mode'] = 'ready'
     assert await challenge_browser.click_checkbox_image(Tab(), Path('/tmp')) is False
-    assert clicks == []
+    assert moves == []
     state['score'] = 0.99
     events.clear()
-    assert await challenge_browser.click_checkbox_image(Tab(), Path('/tmp'), report=report) is True
-    assert clicks == [(140, 320)], clicks
+    paths = []
+    for _ in range(2):
+        moves.clear()
+        assert await challenge_browser.click_checkbox_image(Tab(), Path('/tmp'), report=report) is True
+        assert [event for event, *_ in moves] == ['mouseMoved'] * (len(moves) - 2) + ['mousePressed', 'mouseReleased'], moves
+        assert moves[-2:] == [('mousePressed', 140, 320), ('mouseReleased', 140, 320)], moves
+        # The travel starts away from the checkbox and lands on it, on a different path each time.
+        assert moves[0][1:] != (140, 320), moves[0]
+        assert (140, 320) in [point[1:] for point in moves[:-2]], moves
+        assert len(moves) > 8, moves
+        paths.append(tuple((x, y) for _, x, y in moves))
+    assert paths[0] != paths[1], 'every click must take its own path'
     assert ('image_click', 'done') in events, events
 asyncio.run(run())
 `;
