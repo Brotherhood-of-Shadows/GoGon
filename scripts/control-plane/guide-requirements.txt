@@ -1,2 +1,2 @@
-nodriver==0.50.3
+python-xlib==0.33
 opencv-python-headless==5.0.0.93

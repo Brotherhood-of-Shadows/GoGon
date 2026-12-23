@@ -39,7 +39,7 @@ the game login and never opens the dashboard port. It "fails closed".
 than generating a replacement for an already configured database. Guide clearance can be entered later
 in the dashboard Settings tab; it is not a bootstrap `.env` requirement.
 
-When HuntedCow challenges game SSO, the container uses the same temporary VPS Chromium verification
+When HuntedCow challenges game SSO, the container uses the same temporary VPS Firefox verification
 environment as Guide discovery. The browser presents the one identity GoGon uses everywhere (see
 `scripts/control-plane/browser_identity.py`); GoGon keeps the resulting HuntedCow cookies and that
 identity only in the running process, then submits the account form and follows the game redirect. A
@@ -81,8 +81,8 @@ without a click. For up to 70 seconds both browser helpers poll every 1.5 second
 shared `challenge_browser.verify_until`: it returns as soon as the account form (or Guide content) loads, otherwise it
 screenshots the page and clicks the checkbox once an image template matches (at most twice). It
 never searches the page or its frames by label text, which used to stall while the widget was
-still verifying (`browser_lookup_timeout`). `sso-checkbox-template.png` is cut from this
-container's own Chromium rendering of the widget: its fonts differ from a desktop browser, and the
+still verifying (`browser_lookup_timeout`). `sso-checkbox-template.png` is cut from an
+earlier container Chromium rendering of the widget: its fonts differ from a desktop browser, and the
 dark Guide template never matches the light widget. A visible checkbox scores 1.0 and the
 verifying spinner about 0.6, against a 0.75 threshold. `checkbox_missing` now means no checkbox
 appeared within 70 seconds; `account_page_timeout` means clicks did not lead to the account form.
@@ -93,7 +93,7 @@ On a failed SSO attempt, the latest verification screenshot is retained as
 the latest PNG survives container restarts; browser profiles and cookies remain temporary. The
 image is the last poll before the failure, not necessarily the page at timeout. Only the latest bounded PNG is kept,
 with owner-only file permissions; failures to save it never replace the original login error.
-Captures are requested as PNG; nodriver 0.50.3 otherwise defaults to JPEG. The diagnostic saver
+Captures are PNG. The diagnostic saver
 still detects the actual bytes and converts a JPEG copy into a real PNG after failure. The original capture used by the helper is preserved. Save-result logs distinguish a
 missing source, unsupported/undecodable image, size limit, permission problem, read-only directory,
 and other file I/O failures.
@@ -295,9 +295,12 @@ came from, and every change it makes to the tables Discord reads can be rolled b
   shows the exact row changes, and you type the phrase it shows to apply it. Promoted parts can be rolled
   back from *History & delete*.
 - **Guide discovery.** Create a `guide_discovery` job in *Sync* and enable *CatalogSync* on the Modules
-  tab. The server obtains guide clearance through Chromium on the VPS whenever no clearance is available
-  or a guide request is challenged. It retries the interrupted page with the browser's clearance and
-  the browser identity it reports. No workstation tunnel, extension, or owner click is part of scheduled operation.
+  tab. The server obtains guide clearance through its own Firefox on the VPS (DEC-CAT-026,
+  `docs/huntedcow-automation-allowance.md`) whenever no clearance is available or a guide request
+  is challenged: a real browser under Xvfb answers the Cloudflare check with real pointer
+  motion, since HuntedCow does not exempt the VPS IP. It retries the interrupted page with the
+  browser's clearance and the browser identity it reports. No workstation tunnel, extension, or
+  owner click is part of scheduled operation.
   A saved guide clearance is used only when it belongs to the identity GoGon currently shows; otherwise
   the worker renews it. Renewed values live only in the worker process and never appear in logs or the dashboard.
 

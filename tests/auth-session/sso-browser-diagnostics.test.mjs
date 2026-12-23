@@ -1,43 +1,34 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { BROWSER_USER_AGENT } from '../../browserIdentity.mjs';
 
 test('Python helper keeps stage/page diagnostics out of cookie stdout and preserves timeout cleanup', () => {
-  // Browser dependencies are doubles: this exercises the helper itself without launching Chromium,
+  // Browser dependencies are doubles: this exercises the helper itself without launching Firefox,
   // interacting with verification, submitting credentials or making any network request.
   const script = `
 import asyncio, importlib.util, json, os, sys, tempfile, types
 from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, 'scripts/control-plane')
-os.environ['GG_GUIDE_CHROMIUM_PATH'] = '/fixture/chromium'
-import browser_identity
-BROWSER_IDENTITY = browser_identity.USER_AGENT
+os.environ['GG_GUIDE_FIREFOX_PATH'] = '/fixture/firefox'
+import bidi_page
 mode = 'success'
 stopped = []
-class Tab:
-    async def get_content(self):
-        return '<form id="m-login-form">private-page-content</form>' if mode == 'success' else '<title>Just a moment...</title>private-page-content'
-    async def send(self, cdp_object):
-        next(cdp_object)
-    async def evaluate(self, expression):
-        assert expression == 'navigator.userAgent', expression
-        return BROWSER_IDENTITY
-class Cookies:
-    async def get_all(self):
-        return [types.SimpleNamespace(name='cf_clearance', value='private-cookie-fixture', domain='.huntedcow.com', path='/', secure=True)]
-class Browser:
-    cookies = Cookies()
-    async def get(self, url):
-        if mode == 'navigation':
-            await asyncio.Future()
-        return Tab()
+class Session:
+    def __init__(self, *args, **kwargs):
+        pass
+    def start(self, url):
+        return self
+    def cookies(self):
+        return [dict(name='cf_clearance', value='private-cookie-fixture', domain='.huntedcow.com', path='/', secure=True)] if mode == 'success' else []
+    async def title(self):
+        return 'Hunted Cow Games' if mode == 'success' else 'Just a moment... - Mozilla Firefox'
+    async def save_screenshot(self, path):
+        Path(path).write_bytes(b'\\x89PNG\\r\\n\\x1a\\nfixture image')
     def stop(self):
         stopped.append(mode)
-async def start(**kwargs):
-    return Browser()
-sys.modules['nodriver'] = types.SimpleNamespace(start=start, cdp=types.SimpleNamespace(
-    page=types.SimpleNamespace(add_script_to_evaluate_on_new_document=lambda source, run_immediately=False: iter([{'method': 'noop'}]))))
+bidi_page.FirefoxSession = Session
 async def verification(tab, profile, *, report):
     (profile / 'challenge.png').write_bytes(b'\\x89PNG\\r\\n\\x1a\\nfixture image')
     (profile / 'cookies.json').write_text('private-cookie-fixture')
@@ -53,14 +44,14 @@ spec.loader.exec_module(helper)
 async def run():
     global mode
     await helper.renew('https://huntedcow.com/auth?game=6')
-    mode = 'navigation'
-    print('CASE:navigation', file=sys.stderr)
+    mode = 'cancelled'
+    print('CASE:cancelled', file=sys.stderr)
     try:
-        await asyncio.wait_for(helper.renew('https://huntedcow.com/auth?game=6'), timeout=0.02)
+        await asyncio.wait_for(helper.renew('https://huntedcow.com/auth?game=6'), timeout=0.1)
     except TimeoutError:
         pass
     else:
-        raise AssertionError('navigation timeout was swallowed')
+        raise AssertionError('outer timeout was swallowed')
     mode = 'verification'
     print('CASE:verification', file=sys.stderr)
     helper.VERIFICATION_SECONDS = 0.05
@@ -70,7 +61,7 @@ async def run():
         assert str(error) == 'Verification checkbox did not appear', error
     else:
         raise AssertionError('verification timeout was swallowed')
-    assert stopped == ['success', 'navigation', 'verification'], stopped
+    assert stopped == ['success', 'cancelled', 'verification'], stopped
 with tempfile.TemporaryDirectory() as directory:
     helper.FAILURE_IMAGE_DIRECTORY = Path(directory) / 'snapshots'
     asyncio.run(run())
@@ -86,7 +77,7 @@ with tempfile.TemporaryDirectory() as directory:
     events = []
     helper.preserve_failure_image(source, lambda operation, event: events.append((operation, event)))
     assert events == [('failure_image_io_error', 'observed')], events
-    # Actual nodriver defaults to JPEG even when its output filename is challenge.png.
+    # A JPEG capture is still saved as a real PNG.
     helper.FAILURE_IMAGE_DIRECTORY = Path(directory) / 'jpeg-snapshots'
     (source / 'challenge.png').write_bytes(b'\\xff\\xd8\\xfffixture jpeg')
     original = (source / 'challenge.png').read_bytes()
@@ -105,9 +96,9 @@ with tempfile.TemporaryDirectory() as directory:
   assert.equal(result.cookies[0].value, 'private-cookie-fixture');
   assert.doesNotMatch(actual.stderr, /private-cookie-fixture|private-page-content/);
   assert.match(actual.stderr, /SSO_PAGE:account_form/);
-  const navigation = actual.stderr.split('CASE:navigation')[1].split('CASE:verification')[0];
-  assert.match(navigation, /SSO_STAGE:navigation/);
-  assert.doesNotMatch(navigation, /SSO_STAGE:account_wait/);
+  const cancelled = actual.stderr.split('CASE:cancelled')[1].split('CASE:verification')[0];
+  assert.match(cancelled, /SSO_PAGE:challenge/);
+  assert.match(cancelled, /SSO_DEBUG:browser_stop:done:/);
   const verification = actual.stderr.split('CASE:verification')[1];
   assert.match(verification, /SSO_STAGE:verification/);
   assert.match(verification, /SSO_PAGE:challenge/);
@@ -126,17 +117,6 @@ image = types.SimpleNamespace(shape=(40, 80))
 sys.modules['cv2'] = types.SimpleNamespace(IMREAD_GRAYSCALE=0, TM_CCOEFF_NORMED=0,
     imread=lambda path, mode: None if state['mode'] == 'missing' else image, matchTemplate=lambda *args: None,
     minMaxLoc=lambda matches: (0, state['score'], None, (100, 300)))
-sys.modules['nodriver'] = types.SimpleNamespace()
-class Stamp(float):
-    pass
-sys.modules['nodriver.cdp'] = types.SimpleNamespace(
-    input_=types.SimpleNamespace(
-        TimeSinceEpoch=Stamp,
-        dispatch_mouse_event=lambda type_, x, y, pointer_type=None, **kw: iter([{'method': 'Input.dispatchMouseEvent',
-            'params': {'type': type_, 'x': x, 'y': y, 'pointer_type': pointer_type, **kw}}])),
-    runtime=types.SimpleNamespace(
-        evaluate=lambda expression, return_by_value=False: iter([{'method': 'Runtime.evaluate',
-            'params': {'expression': expression, 'returnByValue': return_by_value}}])))
 import challenge_browser
 challenge_browser.APPROACH_EASE_MIN = 0.3
 challenge_browser.APPROACH_EASE_MAX = 0.75
@@ -144,25 +124,15 @@ challenge_browser.APPROACH_SETTLE_SECONDS = (0.0, 0.0)
 def report(operation, event):
     events.append((operation, event))
 class Tab:
-    async def save_screenshot(self, path, format='jpeg'):
-        assert format == 'png', format
+    async def save_screenshot(self, path):
         if state['mode'] == 'screenshot':
             await asyncio.Future()
-    async def evaluate(self, expression):
-        return [{'value': {'width': 1280, 'height': 900}}]
-    async def send(self, cdp_object):
-        command = next(cdp_object)
-        method, params = command['method'], command['params']
-        if method == 'Runtime.evaluate':
-            # The double page runs at 1.5 physical pixels per CSS pixel.
-            return {'result': {'value': 1.5}}
-        assert method == 'Input.dispatchMouseEvent', method
-        # Every event carries a real timestamp and says it came from a mouse pointer.
-        assert isinstance(params.get('timestamp'), float), params
-        assert params.get('pointer_type') == 'mouse', params
-        moves.append((params['type'], params['x'], params['y'], params['timestamp']))
-    async def find(self, *args, **kwargs):
-        raise AssertionError('verification must not search page text')
+    async def viewport_size(self):
+        return 1280, 900
+    async def move(self, x, y, duration_ms):
+        moves.append(('move', x, y))
+    async def press(self, x, y):
+        moves.append(('press', x, y))
 async def run():
     try:
         await asyncio.wait_for(challenge_browser.click_checkbox_image(Tab(), Path('/tmp'), report=report), timeout=0.02)
@@ -187,18 +157,12 @@ async def run():
     for _ in range(2):
         moves.clear()
         assert await challenge_browser.click_checkbox_image(Tab(), Path('/tmp'), report=report) is True
-        assert [event for event, *_ in moves] == ['mouseMoved'] * (len(moves) - 2) + ['mousePressed', 'mouseReleased'], moves
-        # The screenshot point is divided by the 1.5 pixel ratio into CSS space (140,320) -> (93.3,213.3).
-        assert [(t, round(float(x), 1), round(float(y), 1)) for t, x, y, *_ in moves[-2:]] \
-            == [('mousePressed', 93.3, 213.3), ('mouseReleased', 93.3, 213.3)], [m[:3] for m in moves[-2:]]
-        # The travel starts away from the checkbox and lands on it, on a different path each time.
-        assert moves[0][1:3] != (140 / 1.5, 320 / 1.5), moves[0]
-        assert (round(140 / 1.5, 1), round(320 / 1.5, 1)) == [(round(float(x), 1), round(float(y), 1)) for _, x, y, *_ in moves[:-2]][-1], moves
+        # The travel starts away from the checkbox, ends on its centre, and only then presses.
+        assert [event for event, *_ in moves] == ['move'] * (len(moves) - 1) + ['press'], moves
+        assert moves[0][1:] != (140, 320), moves[0]
+        assert [(round(x, 6), round(y, 6)) for _, x, y in moves[-2:]] == [(140, 320)] * 2, moves[-2:]
         assert len(moves) > 8, moves
-        # Timestamps never go backwards: events arrive in the order a hand produced them.
-        stamps = [stamp for *_, stamp in moves]
-        assert all(a <= b for a, b in zip(stamps, stamps[1:])), stamps
-        paths.append(tuple((x, y) for _, x, y, _ in moves))
+        paths.append(tuple(moves))
     assert paths[0] != paths[1], 'every click must take its own path'
     assert ('image_click', 'done') in events, events
 asyncio.run(run())
@@ -217,6 +181,9 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, 'scripts/control-plane')
 sys.modules['cv2'] = types.SimpleNamespace()
 import challenge_browser
+async def _shape(tab, profile, *, report):
+    return {'pixels': 1, 'cookies': 0, 'clearance': False}
+challenge_browser.page_shape = _shape
 state = {}
 async def loaded():
     state['polls'] += 1
@@ -232,19 +199,24 @@ challenge_browser.POLL_SECONDS = 0
 challenge_browser.AFTER_CLICK_SECONDS = 0.01
 async def scenario(loaded_at, checkbox_at, seconds=0.05):
     state.update(polls=0, looks=0, clicks=0, loaded_at=loaded_at, checkbox_at=checkbox_at)
-    stages = []
+    stages, reports = [], []
     try:
-        result = await challenge_browser.verify_until(None, Path('/tmp'), loaded, seconds, not_reached='fixture page not reached', stage=stages.append)
+        result = await challenge_browser.verify_until(None, Path('/tmp'), loaded, seconds, not_reached='fixture page not reached', stage=stages.append,
+                                                      report=lambda operation, event: reports.append((operation, event)))
     except TimeoutError as error:
         result = str(error)
-    return result, state['clicks'], stages
+    return result, state['clicks'], stages, reports
 async def run():
     never = 10**9
     assert (await scenario(loaded_at=4, checkbox_at=never))[:2] == (True, 0), 'passes on its own after verifying'
-    result, clicks, stages = await scenario(loaded_at=4, checkbox_at=2)
+    result, clicks, stages, reports = await scenario(loaded_at=4, checkbox_at=2)
     assert (result, clicks) == (True, 1), 'clicks once the checkbox appears, then the page loads'
     assert stages == ['verification', 'verification', 'account_wait_after_verification'], stages
-    assert (await scenario(loaded_at=never, checkbox_at=1, seconds=3))[:2] == ('fixture page not reached', 2), 'at most two clicks'
+    # Every poll before success reports the page shape, so a stuck challenge is visible in the log.
+    assert [operation for operation, *_ in reports].count('page_shape') == 2, reports
+    assert '"clearance": false' in next(event for operation, event in reports if operation == 'page_shape'), reports
+    result, clicks, stages, _ = await scenario(loaded_at=never, checkbox_at=1, seconds=3)
+    assert (result, clicks) == ('fixture page not reached', 2), 'at most two clicks'
     assert (await scenario(loaded_at=never, checkbox_at=never))[:2] == ('Verification checkbox did not appear', 0)
 asyncio.run(run())
 `;
@@ -257,31 +229,21 @@ test('Guide renewal uses the shared checkbox loop and returns only its clearance
 import asyncio, importlib.util, json, os, sys, types
 sys.dont_write_bytecode = True
 sys.path.insert(0, 'scripts/control-plane')
-os.environ['GG_GUIDE_CHROMIUM_PATH'] = '/fixture/chromium'
+os.environ['GG_GUIDE_FIREFOX_PATH'] = '/fixture/firefox'
 state = {'clicked': False, 'stopped': 0}
-import browser_identity
-BROWSER_IDENTITY = browser_identity.USER_AGENT
-class Tab:
-    async def get_content(self):
-        return '<a href="index.php?cmd=items">items</a>' if state['clicked'] else '<title>Just a moment...</title>'
-    async def send(self, cdp_object):
-        next(cdp_object)
-    async def evaluate(self, expression):
-        assert expression == 'navigator.userAgent', expression
-        return BROWSER_IDENTITY
-class Cookies:
-    async def get_all(self):
-        return [types.SimpleNamespace(name='cf_clearance', value='guide.clearance-1', domain='.guide.fallensword.com')]
-class Browser:
-    cookies = Cookies()
-    async def get(self, url):
-        return Tab()
+import bidi_page
+class Session:
+    def __init__(self, *args, **kwargs):
+        pass
+    def start(self, url):
+        return self
+    def cookies(self):
+        return [dict(name='cf_clearance', value='guide.clearance-1', domain='.guide.fallensword.com')] if state['clicked'] else []
+    async def save_screenshot(self, path):
+        pass
     def stop(self):
         state['stopped'] += 1
-async def start(**kwargs):
-    return Browser()
-sys.modules['nodriver'] = types.SimpleNamespace(start=start, cdp=types.SimpleNamespace(
-    page=types.SimpleNamespace(add_script_to_evaluate_on_new_document=lambda source, run_immediately=False: iter([{'method': 'noop'}]))))
+bidi_page.FirefoxSession = Session
 sys.modules['cv2'] = types.SimpleNamespace()
 sys.modules['guide_browser_environment'] = types.SimpleNamespace(prepare_browser_environment=lambda profile: None)
 import challenge_browser
@@ -293,18 +255,45 @@ challenge_browser.POLL_SECONDS = 0
 spec = importlib.util.spec_from_file_location('guide_fixture', 'scripts/control-plane/renew-guide-clearance.py')
 helper = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helper)
-helper.asyncio = types.SimpleNamespace(sleep=lambda seconds: asyncio.sleep(0))
+helper.asyncio = types.SimpleNamespace(sleep=lambda seconds: asyncio.sleep(0), to_thread=asyncio.to_thread)
 asyncio.run(helper.renew())
 assert state == {'clicked': True, 'stopped': 1}, state
 `;
   const actual = spawnSync('python3', ['-c', script], { encoding: 'utf8', timeout: 20_000 });
   assert.equal(actual.status, 0, actual.stderr || actual.error?.message);
   // The browser reports the same identity the GoGon headers replay, and the helper returns it.
-  const identity = spawnSync('python3', ['-c',
-    "import sys; sys.path.insert(0, 'scripts/control-plane'); import browser_identity; print(browser_identity.USER_AGENT)",
-    { encoding: 'utf8', timeout: 5000 }]);
-  assert.equal(identity.status, 0, identity.stderr || identity.error?.message);
-  assert.deepEqual(JSON.parse(actual.stdout), { clearance: 'guide.clearance-1', userAgent: String(identity.stdout).trim() });
+  assert.deepEqual(JSON.parse(actual.stdout), { clearance: 'guide.clearance-1', userAgent: BROWSER_USER_AGENT });
+});
+
+test('Firefox driver moves the pointer to absolute screen coordinates and writes proxy prefs', () => {
+  const script = `
+import sys, types
+sys.dont_write_bytecode = True
+sys.path.insert(0, 'scripts/control-plane')
+import bidi_page
+warps = []
+client = object()
+class Root:
+    def translate_coords(self, source, x, y):
+        assert source is client
+        return types.SimpleNamespace(x=50 + x, y=70 + y)
+    def warp_pointer(self, x, y):
+        warps.append((x, y))
+root = Root()
+# The display double has no warp_pointer: python-xlib's Display.warp_pointer is relative.
+window = object.__new__(bidi_page._XWindow)
+window._x = types.SimpleNamespace(screen=lambda: types.SimpleNamespace(root=root), flush=lambda: None)
+window.client_window = lambda: client
+window.move(100, 200, 0)
+window.move(100, 200, 0)
+assert warps == [(150, 270)] * 2, warps
+assert bidi_page._proxy_prefs(None) == ()
+prefs = bidi_page._proxy_prefs('socks5://127.0.0.1:1080')
+assert 'user_pref("network.proxy.socks", "127.0.0.1");' in prefs, prefs
+assert 'user_pref("network.proxy.socks_port", 1080);' in prefs, prefs
+`;
+  const actual = spawnSync('python3', ['-c', script], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(actual.status, 0, actual.stderr || actual.error?.message);
 });
 
 const hasOpenCv = spawnSync('python3', ['-c', 'import cv2'], { encoding: 'utf8' }).status === 0;

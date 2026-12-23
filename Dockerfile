@@ -1,5 +1,5 @@
 # Dockerfile - CTRL-TASK-006 / AC-CTRL-005, DATA-TASK-008
-# Node 22 (pinned), production dependencies from package-lock.json, and a Chromium/Python
+# Node 22 (pinned), production dependencies from package-lock.json, and a Firefox/Python
 # helper that renews guide clearance when challenged. The database remains the mysql service.
 # Build:  docker compose build        Run: docker compose up -d        (see docs/deployment.md)
 # To pin by digest as well, replace the tag with node:22.20.0-bookworm-slim@sha256:<digest>
@@ -21,7 +21,7 @@ ENV NODE_ENV=production \
 WORKDIR /app
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends chromium xvfb xauth python3 python3-venv fonts-liberation \
+ && apt-get install -y --no-install-recommends firefox-esr imagemagick xvfb xauth python3 python3-venv fonts-liberation \
  && rm -rf /var/lib/apt/lists/*
 COPY scripts/control-plane/guide-requirements.txt /tmp/guide-requirements.txt
 RUN python3 -m venv /opt/gogon-guide-python \

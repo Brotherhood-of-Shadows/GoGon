@@ -1,4 +1,4 @@
-"""Clear a HuntedCow SSO challenge in the worker's Chromium, returning short-lived cookies."""
+"""Clear a HuntedCow SSO challenge in the worker's headed Firefox, returning short-lived cookies."""
 
 import asyncio
 import errno
@@ -13,28 +13,17 @@ from pathlib import Path
 from urllib.parse import urlparse
 from typing import Literal
 
-import nodriver
-from browser_identity import browser_args as identity_browser_args
-from browser_identity import identity_init_script
-from challenge_browser import verify_until
+from bidi_page import FirefoxSession, find_browser, user_agent
+from challenge_browser import all_cookies, verify_until
 from guide_browser_environment import prepare_browser_environment
 from browser_debug import Reporter, debug_step, quiet_report
 
 
-def browser_arguments():
-    """The launch switches: the shared identity first, then the worker's own constraints."""
-    arguments = identity_browser_args()
-    arguments += ["--no-first-run", "--no-default-browser-check", "--window-size=1280,900",
-                  "--disable-dev-shm-usage"]
-    return arguments
-
-
 CLEARANCE = re.compile(r"^[A-Za-z0-9._-]{1,4096}$")
 PROXY = re.compile(r"^socks5://127\.0\.0\.1:\d{1,5}$")
-ACCOUNT_PAGE = re.compile(r'<form\b[^>]*id=["\']m-login-form["\']', re.I)
 COOKIE_NAMES = {"cf_clearance", "hcs_session_key"}
 COOKIE_DOMAINS = {"huntedcow.com", ".huntedcow.com", "account.huntedcow.com"}
-CHALLENGE_PAGE = re.compile(r"/cdn-cgi/challenge-platform/|cf[_-]chl[_-]|<title>\s*Just a moment", re.I)
+CHALLENGE_PAGE = re.compile(r"^\s*Just a moment", re.I)  # matched against the window title
 FAILURE_IMAGE_DIRECTORY = Path('/var/lib/gogon-sso-debug')
 # Polling budget for the shared checkbox loop (challenge_browser.verify_until).
 VERIFICATION_SECONDS = 70
@@ -52,8 +41,8 @@ def preserve_failure_image(profile_directory: Path, report: Reporter) -> None:
             report('failure_image_size_invalid', 'observed')
             return
         data = source.read_bytes()
-        # nodriver 0.50.3 defaults to JPEG regardless of the filename extension. Normalize the
-        # diagnostic copy after failure; leave the original capture and interaction untouched.
+        # The capture is already PNG; the bytes check stays for a
+        # diagnostic copy that arrived as JPEG from an older capture.
         if data.startswith(b'\xff\xd8\xff'):
             try:
                 import cv2
@@ -105,14 +94,31 @@ def report_stage(stage: Literal["browser_start", "navigation", "account_wait", "
 
 
 async def account_is_loaded(tab, report: Reporter = quiet_report) -> bool:
-    """Return whether the browser has reached the HuntedCow account form."""
+    """Return whether the browser has reached the HuntedCow account form.
+
+    The driver has no page channel, so arrival is read from what the display and the profile
+    carry: a clearance cookie is only ever issued once the challenge resolved, and the window
+    title is the challenge's own while it is still stuck.
+    """
+    with debug_step("cookies", report):
+        cookies = await all_cookies(tab)
+    cleared = any(cookie["name"] == "cf_clearance" and cookie["domain"] in COOKIE_DOMAINS
+                  for cookie in cookies)
     with debug_step("page_content", report):
-        html = await tab.get_content()
-    loaded = bool(ACCOUNT_PAGE.search(html))
-    page = "account_form" if loaded else "challenge" if CHALLENGE_PAGE.search(html) else "other"
+        title = await tab.title()
+    challenge = bool(CHALLENGE_PAGE.search(title))
+    page = "account_form" if cleared and not challenge else "challenge" if challenge else "other"
     report(f"page_{page}", "observed")
+    # The shape the two visible signals give: whether clearance landed and the title the window
+    # reports. A managed challenge and an interactive widget look identical in the URL, and only
+    # these tell the log which one is stuck.
+    report("page_shape", json.dumps({
+        "title": title[:80],
+        "clearance": cleared,
+        "cookies": len(cookies),
+    }, sort_keys=True))
     print(f"[SSO_PAGE:{page}]", file=sys.stderr, flush=True)
-    return loaded
+    return cleared
 
 
 async def verify_until_account(tab, profile_directory: Path, seconds: float,
@@ -136,17 +142,10 @@ async def renew(entry_url: str) -> None:
             or parsed.path != "/auth":
         raise ValueError("Invalid HuntedCow SSO entry URL")
 
-    browser_path = os.environ.get("GG_GUIDE_CHROMIUM_PATH") or shutil.which("chromium") or shutil.which("google-chrome")
-    if not browser_path:
-        raise FileNotFoundError("Chromium is unavailable")
-    browser_args = browser_arguments()
+    browser_path = os.environ.get("GG_GUIDE_FIREFOX_PATH") or find_browser()
     proxy = os.environ.get("GG_GUIDE_BROWSER_PROXY")
-    if proxy:
-        if not PROXY.fullmatch(proxy):
-            raise ValueError("GG_GUIDE_BROWSER_PROXY must be a local SOCKS5 endpoint")
-        browser_args.append(f"--proxy-server={proxy}")
-    if os.environ.get("GG_GUIDE_BROWSER_OFFSCREEN") == "1":
-        browser_args.append("--window-position=-32000,-32000")
+    if proxy and not PROXY.fullmatch(proxy):
+        raise ValueError("GG_GUIDE_BROWSER_PROXY must be a local SOCKS5 endpoint")
 
     profile_directory = Path(tempfile.mkdtemp(prefix="gogon-sso-clearance-"))
     prepare_browser_environment(profile_directory)
@@ -155,45 +154,38 @@ async def renew(entry_url: str) -> None:
     try:
         report_stage("browser_start")
         with debug_step("browser_start", report):
-            browser = await nodriver.start(
-                browser_executable_path=browser_path,
-                user_data_dir=profile_directory,
-                browser_args=browser_args,
-                headless=False,
-                expert=False,
-                sandbox=False if os.name == "posix" else True,
-            )
+            browser = await asyncio.to_thread(
+                FirefoxSession(browser_path, profile_directory, proxy=proxy).start, entry_url)
         report_stage("navigation")
         with debug_step("navigation", report):
-            tab = await browser.get(entry_url)
-            await tab.send(nodriver.cdp.page.add_script_to_evaluate_on_new_document(
-                identity_init_script(), run_immediately=True))
+            tab = browser
         report_stage("account_wait")
         await verify_until_account(tab, profile_directory, VERIFICATION_SECONDS, report)
 
         report_stage("cookies")
         with debug_step("cookies", report):
-            cookies = await browser.cookies.get_all()
-        selected = [{"name": cookie.name, "value": cookie.value, "domain": cookie.domain,
-                     "path": cookie.path or "/", "secure": bool(cookie.secure)}
-                    for cookie in cookies if cookie.name in COOKIE_NAMES and cookie.domain in COOKIE_DOMAINS]
+            cookies = await all_cookies(tab)
+        selected = [{"name": cookie["name"], "value": cookie["value"], "domain": cookie["domain"],
+                     "path": cookie["path"], "secure": cookie["secure"]}
+                    for cookie in cookies
+                    if cookie["name"] in COOKIE_NAMES and cookie["domain"] in COOKIE_DOMAINS]
         if not any(cookie["name"] == "cf_clearance" for cookie in selected) \
                 or any(not CLEARANCE.fullmatch(cookie["value"]) for cookie in selected):
             raise ValueError("HuntedCow verification produced no usable clearance")
         report_stage("browser_identity")
         with debug_step("browser_identity", report):
-            user_agent = await tab.evaluate("navigator.userAgent")
-        if not isinstance(user_agent, str) or not 1 <= len(user_agent) <= 300 \
-                or any(ord(character) < 32 or ord(character) == 127 for character in user_agent):
+            identity = user_agent()
+        if not isinstance(identity, str) or not 1 <= len(identity) <= 300 \
+                or any(ord(character) < 32 or ord(character) == 127 for character in identity):
             raise ValueError("HuntedCow browser produced an invalid user agent")
-        print(json.dumps({"cookies": selected, "userAgent": user_agent}), flush=True)
+        print(json.dumps({"cookies": selected, "userAgent": identity}), flush=True)
         completed = True
     finally:
         if not completed:
             preserve_failure_image(profile_directory, report)
         if browser is not None:
             with debug_step("browser_stop", report):
-                browser.stop()
+                await asyncio.to_thread(browser.stop)
         await asyncio.sleep(1)
         for attempt in range(5):
             try:
@@ -207,4 +199,4 @@ async def renew(entry_url: str) -> None:
 
 
 if __name__ == "__main__":
-    nodriver.loop().run_until_complete(asyncio.wait_for(renew(sys.argv[1]), timeout=90))
+    asyncio.run(asyncio.wait_for(renew(sys.argv[1]), timeout=float(os.environ.get("GG_GUIDE_BUDGET_SECONDS") or 80)))

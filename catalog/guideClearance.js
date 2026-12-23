@@ -1,4 +1,4 @@
-// Runs Chromium only when the guide needs a fresh clearance. The child never writes its
+// Runs Firefox only when the guide needs a fresh clearance. The child never writes its
 // browser profile or clearance to application storage; stdout is a private JSON response.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';

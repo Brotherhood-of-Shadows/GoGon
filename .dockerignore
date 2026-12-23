@@ -8,6 +8,7 @@ _gg_data/database
 DEBUG
 _sws_dumps
 backup
+docs/private
 tests
 specs
 reconciliation

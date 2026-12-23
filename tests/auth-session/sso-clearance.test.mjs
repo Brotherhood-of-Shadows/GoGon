@@ -9,7 +9,7 @@ const credentials = { userAgent: BROWSER_USER_AGENT, cookies: [
   { name: 'hcs_session_key', value: 'session-fixture', domain: 'huntedcow.com', path: '/', secure: true },
 ] };
 
-test('SSO clearance uses the Guide Chromium environment and validates returned cookies', async () => {
+test('SSO clearance uses the Guide browser environment and validates returned cookies', async () => {
   const actual = await renewSsoClearance({ execFileFn: async (command, args, options) => {
     assert.equal(command, 'xvfb-run');
     assert.ok(args.includes('/app/scripts/control-plane/renew-sso-clearance.py'));
@@ -46,8 +46,11 @@ test('SSO browser failures identify safe actionable reasons without exposing coo
   const secret = 'private-cookie-or-proxy-value';
   const failures = [
     [{ code: 'ENOENT' }, 'SSO_LAUNCHER_MISSING'],
-    [{ code: 1, stderr: 'FileNotFoundError: Chromium is unavailable' }, 'SSO_CHROMIUM_MISSING'],
-    [{ code: 1, stderr: "ModuleNotFoundError: No module named 'nodriver'" }, 'SSO_BROWSER_DEPENDENCY_MISSING'],
+    [{ code: 1, stderr: 'FileNotFoundError: Firefox is unavailable' }, 'SSO_FIREFOX_MISSING'],
+    [{ code: 1, stderr: "ModuleNotFoundError: No module named 'Xlib'" }, 'SSO_BROWSER_DEPENDENCY_MISSING'],
+    [{ code: 1, stderr: 'bidi_page.FirefoxError: Firefox exited with code 11' }, 'SSO_BROWSER_CRASHED'],
+    [{ code: 1, stderr: 'bidi_page.FirefoxError: Firefox window did not appear' }, 'SSO_WINDOW_MISSING'],
+    [{ code: 1, stderr: `${'[SSO_DEBUG:cookies:start:1]\n'.repeat(1000)}TimeoutError: Verification checkbox did not appear` }, 'SSO_CHECKBOX_MISSING'],
     [{ code: 1, stderr: 'xvfb-run: error: Xvfb failed to start' }, 'SSO_DISPLAY_FAILED'],
     [{ code: 1, stderr: 'TimeoutError: Verification checkbox did not appear' }, 'SSO_CHECKBOX_MISSING'],
     [{ code: 1, stderr: 'TimeoutError: HuntedCow verification did not reach the account form' }, 'SSO_ACCOUNT_PAGE_TIMEOUT'],
@@ -84,7 +87,7 @@ test('SSO timeout identifies the latest browser stage and page using only allow-
     assert.equal(error.code, 'SSO_BROWSER_TIMEOUT');
     assert.match(error.message, /Last stage: the browser verification interaction/);
     assert.match(error.message, /Last observed page: Cloudflare challenge/);
-    assert.doesNotMatch(error.message, /starting Chromium|private-cookie-or-url-value/);
+    assert.doesNotMatch(error.message, /starting Firefox|private-cookie-or-url-value/);
     return true;
   });
   await assert.rejects(renewSsoClearance({ execFileFn: async () => { throw Object.assign(new Error(secret), { stderr: `[SSO_STAGE:${secret}]\n[SSO_PAGE:${secret}]\nTimeoutError` }); } }), error => {

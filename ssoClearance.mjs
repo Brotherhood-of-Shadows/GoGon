@@ -1,4 +1,4 @@
-// Obtain HuntedCow clearance in the same VPS Chromium environment used by guide discovery.
+// Obtain HuntedCow clearance in the same VPS Firefox environment used by guide discovery.
 // The helper receives no account credentials and never persists its browser profile.
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -47,9 +47,11 @@ export class SsoClearanceError extends Error {
 // Match only code-owned failure text. Never forward stderr, stdout, exception messages or causes:
 // the helper's successful stdout contains short-lived authentication cookies.
 function verificationFailure(error) {
-  const stderr = typeof error?.stderr === 'string' ? error.stderr.slice(0, 16 * 1024) : '';
+  const stderr = typeof error?.stderr === 'string' ? error.stderr : '';
   const known = [
-    ['Chromium is unavailable', 'chromium_missing', 'Chromium is unavailable in the container.'],
+    ['Firefox is unavailable', 'firefox_missing', 'Firefox is unavailable in the container.'],
+    ['Firefox exited with code', 'browser_crashed', 'Firefox stopped unexpectedly; check the container process and memory limits.'],
+    ['Firefox window did not appear', 'window_missing', 'Firefox started but its window never appeared.'],
     ['ModuleNotFoundError:', 'browser_dependency_missing', 'A browser helper Python dependency is missing.'],
     ['Xvfb failed to start', 'display_failed', 'The virtual display could not start.'],
     ['Challenge image is unavailable', 'challenge_image_missing', 'The verification screenshot or checkbox template is unavailable.'],
@@ -73,7 +75,7 @@ function verificationFailure(error) {
     else reason = ['helper_failed', Number.isInteger(error?.code) && error.code >= 0 && error.code <= 255 ? `The browser helper exited with code ${error.code}.` : 'The browser helper failed to run.'];
   }
   const stages = {
-    browser_start: 'starting Chromium', navigation: 'loading the HuntedCow login page',
+    browser_start: 'starting Firefox', navigation: 'loading the HuntedCow login page',
     account_wait: 'waiting for the account form', verification: 'the browser verification interaction',
     account_wait_after_verification: 'waiting for the account form after verification',
     cookies: 'reading the browser result', browser_identity: 'reading the browser identity',
@@ -120,7 +122,7 @@ export async function renewSsoClearance({ entryUrl = 'https://huntedcow.com/auth
     const pending = execFileFn('xvfb-run', [
       '-a', '-s', '-screen 0 1280x900x24',
       '/opt/gogon-guide-python/bin/python', '/app/scripts/control-plane/renew-sso-clearance.py', url.toString(),
-    ], { encoding: 'utf8', maxBuffer: 16 * 1024, timeout: TIMEOUT_MS, signal });
+    ], { encoding: 'utf8', maxBuffer: 256 * 1024, timeout: TIMEOUT_MS, signal });
     childStderr = pending.child?.stderr;
     if (childStderr) { streamed = true; childStderr.on('data', onStderr); }
     const result = await pending;

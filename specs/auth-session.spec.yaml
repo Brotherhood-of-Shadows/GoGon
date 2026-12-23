@@ -77,7 +77,7 @@ domain:
       then: Throws connection failure error without exposing password in stack trace or console
     - given: HuntedCow challenges the SSO entry before showing the account form
       when: login() is executed
-      then: Uses VPS Chromium verification once, retries with browser cookies and User-Agent, and reports a distinct verification error if the challenge persists
+      then: Uses VPS Firefox verification once, retries with browser cookies and User-Agent, and reports a distinct verification error if the challenge persists
   - id: AC-AUTH-002
     statement: Validate active session proactively via ensureLogin
     scenarios:

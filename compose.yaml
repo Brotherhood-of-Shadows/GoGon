@@ -44,8 +44,8 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
-    pids_limit: 256
-    mem_limit: 1g
+    pids_limit: 1024                         # Firefox alone peaks near 400 threads and crashes at 256
+    mem_limit: 2g                            # verification browser peaks near 1 GB beside GoGon
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 30s

@@ -39,3 +39,6 @@ backup/
 
 # Generated code graph
 out/
+
+# Private correspondence: never publish or ship
+docs/private/

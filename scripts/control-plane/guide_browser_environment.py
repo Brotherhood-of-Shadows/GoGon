@@ -1,4 +1,4 @@
-"""Give a short-lived Chromium process writable XDG paths inside its temporary profile."""
+"""Give a short-lived browser process writable XDG paths inside its temporary profile."""
 
 import os
 from pathlib import Path

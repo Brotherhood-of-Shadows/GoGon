@@ -52,7 +52,7 @@ THIS SOFTWARE.
 Dependencies keep their own licenses (see `package-lock.json` and
 `scripts/control-plane/guide-requirements.txt`), including discord.js (Apache-2.0), cheerio,
 mysql2 and node-fetch (MIT), fetch-cookie (Unlicense), tough-cookie (BSD-3-Clause), dotenv
-(BSD-2-Clause), linkedom (ISC), nodriver (AGPL-3.0) and OpenCV (Apache-2.0).
+(BSD-2-Clause), linkedom (ISC), python-xlib (LGPL-2.1-or-later) and OpenCV (Apache-2.0).
 
 ## Trademarks
 
