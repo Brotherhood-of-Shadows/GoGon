@@ -15,6 +15,7 @@ for (const [file, fns] of Object.entries(exportsByFile)) {
     mock.module(new URL(`../../app_modules/${file}`, import.meta.url).href, { namedExports: Object.fromEntries(fns.map(f => [f, async () => {}])) });
 }
 mock.module(new URL('../../utils.js', import.meta.url).href, { namedExports: { flushAllBatches: () => {} } });
+mock.module(new URL('../../session.mjs', import.meta.url).href, { namedExports: { ensureLogin: async () => {} } });
 
 const engine = await import('../../engine.js');
 const { runCatalogSync, configureCatalogTask, withCatalogLock, isCatalogBusy } = await import('../../catalog/catalogTask.js');

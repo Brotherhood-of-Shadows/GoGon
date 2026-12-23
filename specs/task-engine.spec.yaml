@@ -4,15 +4,19 @@
 spec:
   id: "task-engine-v1"
   status: draft
-  version: "1.5.0"
+  version: "1.6.0"
   created: "2026-09-22"
-  updated: "2026-10-13"
+  updated: "2026-12-23"
 
   version_policy:
     sync_group: "business-domain"
     depends_on: ["security"]
 
   changelog:
+    - version: "1.6.0"
+      date: "2026-12-23"
+      changes:
+        - "Registers a 14th task, SessionCheck (5 min interval, activeOnStart true): one shared login check instead of one before every game request (auth-session AC-AUTH-002)."
     - version: "1.5.0"
       date: "2026-10-13"
       changes:

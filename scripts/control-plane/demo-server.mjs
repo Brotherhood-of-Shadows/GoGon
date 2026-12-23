@@ -30,7 +30,7 @@ loadOverrides(await store.loadOverrides());
 const engineEvents = new EventEmitter();
 let paused = false;
 const modules = new Map(['SuperElites:15000', 'BountyBoard:5000', 'Crates:60000', 'Titans:60000', 'Ladder:60000', 'Shoutbox:300000',
-    'GameUpdates:300000', 'Relics:60000', 'GuildConflicts:60000', 'Groups:60000', 'AutoGearSwap:60000', 'GuildMessages:300000']
+    'GameUpdates:300000', 'Relics:60000', 'GuildConflicts:60000', 'Groups:60000', 'AutoGearSwap:60000', 'GuildMessages:300000', 'SessionCheck:300000']
     .map(s => s.split(':')).map(([name, ms]) => [name, { name, enabled: name !== 'AutoGearSwap', isActive: name !== 'AutoGearSwap', isRunning: false, interval: +ms, defaultInterval: +ms, lastRun: null }]));
 setInterval(() => {
     for (const m of modules.values()) {

@@ -38,6 +38,7 @@ for (const [file, exports] of Object.entries(moduleExports)) {
 mock.module(new URL('../../utils.js', import.meta.url).href, {
     namedExports: { flushAllBatches: () => { flushCount++; } },
 });
+mock.module(new URL('../../session.mjs', import.meta.url).href, { namedExports: { ensureLogin: fakeHandler('SessionCheck') } });
 
 for (const k of ['GG_BOT_ID_CHARACTER', 'GG_PEACE_GEAR_IDS', 'GG_WAR_GEAR_IDS']) delete process.env[k];
 const engine = await import('../../engine.js');
@@ -66,7 +67,7 @@ beforeEach(() => {
 // --- AC-ENG-001 --------------------------------------------------------------------------------------
 
 test('AC-ENG-001: every registered task has an interval (constraint)', () => {
-    assert.equal(ALL_TASKS.length, 13);   // 12 monitors + CatalogSync (CAT-TASK-004, disabled by default)
+    assert.equal(ALL_TASKS.length, 14);   // 12 monitors + CatalogSync (CAT-TASK-004, disabled by default) + SessionCheck (AC-AUTH-002)
     for (const s of engine.getTasksStatus()) assert.ok(Number.isInteger(s.interval) && s.interval > 0, s.name);
 });
 
@@ -81,7 +82,7 @@ test('AC-ENG-001: initEngine starts tasks one by one, exactly 2000 ms apart; unc
     for (const c of calls) if (!firstRuns.some(f => f.task === c.task)) firstRuns.push(c);
     const started = firstRuns.map(f => f.task);
     assert.equal(started.includes('AutoGearSwap'), false);
-    assert.equal(started.length, 11);
+    assert.equal(started.length, 12);
     firstRuns.forEach((f, i) => assert.equal(f.at, i * 2000, `${f.task} start time`));
     assert.equal(status('AutoGearSwap').isActive, false);
     assert.ok(lines.some(l => l.startsWith('warn') && l.includes('AutoGearSwap disabled')));

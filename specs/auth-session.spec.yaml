@@ -4,15 +4,19 @@
 spec:
   id: "auth-session-v1"
   status: draft
-  version: "1.4.0"
+  version: "1.6.0"
   created: "2026-09-22"
-  updated: "2026-12-22"
+  updated: "2026-12-23"
 
   version_policy:
     sync_group: "security"
     depends_on: []
 
   changelog:
+    - version: "1.6.0"
+      date: "2026-12-23"
+      changes:
+        - "AC-AUTH-002: the login check before every secureFetch request is replaced by the SessionCheck engine module (5 minutes, adjustable). AC-AUTH-003: logout detection also recognizes the game's public landing page (outer-signup without #pCC), which the previous marker missed."
     - version: "1.4.0"
       date: "2026-12-22"
       changes:
@@ -82,7 +86,7 @@ domain:
     statement: Validate active session proactively via ensureLogin
     scenarios:
     - given: An authenticated application state with a valid cookie jar
-      when: ensureLogin() is called prior to executing scraping or command tasks
+      when: ensureLogin() is called by the SessionCheck module or a Discord buff command
       then: 'Executes lightweight GET to /index.php, confirms presence of #pCC element, and resolves without re-authenticating'
     - given: Session has expired or cookie was invalidated by server
       when: 'ensureLogin() detects absence of #pCC element in response'
@@ -216,7 +220,7 @@ acceptance_criteria:
   - id: AC-AUTH-002
     description: "Validate active session proactively via ensureLogin"
     given: "An authenticated application state with a valid cookie jar"
-    when: "ensureLogin() is called prior to executing scraping or command tasks"
+    when: "ensureLogin() is called by the SessionCheck module or a Discord buff command"
     then: "Executes lightweight GET to /index.php, confirms presence of #pCC element, and resolves without re-authenticating"
     error_cases:
       - given: "Session has expired or cookie was invalidated by server"

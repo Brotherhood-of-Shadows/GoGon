@@ -306,6 +306,26 @@ test('AC-AUTH-003: an HTML login page also triggers re-login, and later logouts 
     }
 });
 
+test('AC-AUTH-002: secureFetch sends only the requested call while the session is valid', async () => {
+    await session.login(EMAIL, PASSWORD).catch(() => {});
+    fake.calls.length = 0;
+    await captureConsole(() => utils.secureFetch(API));
+    assert.deepEqual(fake.calls.map(c => c.url), [API]);
+});
+
+test('AC-AUTH-003: the public landing page of an expired session triggers re-login; a game page never does', async () => {
+    await session.login(EMAIL, PASSWORD).catch(() => {});
+    fake.calls.length = 0;
+    apiScript = [
+        () => { expireSession(); return { body: '<body class="outer"><div id="outer-signup"></div></body>' }; },
+        { body: '<div id="pCC">groups</div><div id="outer-signup"></div>' },
+    ];
+    const { value: res, error } = await captureConsole(() => utils.secureFetch(API));
+    assert.equal(error, undefined);
+    assert.match(await res.text(), /groups/);
+    assert.equal(fake.calls.filter(c => c.url === `${SSO}/login`).length, 1);
+});
+
 test('AC-AUTH-003: a session still invalid after re-login fails without further retries', async () => {
     await session.login(EMAIL, PASSWORD).catch(() => {});
     apiScript = Array.from({ length: 6 }, () => ({ json: { s: false, e: { message: 'Not logged in' } } }));

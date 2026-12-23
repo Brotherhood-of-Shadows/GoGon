@@ -451,15 +451,6 @@ export async function secureFetch(url, options = {}, retries = 3) {
 
   const f = isGameUrl ? authedFetch : globalThis.fetch;
 
-  // Login guard (proactive check)
-  if (isGameUrl && !options.__skipEnsureLogin) {
-    try { 
-      await ensureLogin(); 
-    } catch (e) {
-      console.warn('[GoGon] secureFetch: ensureLogin warning:', e?.message || e);
-    }
-  }
-
   // --- LOGOUT DETECTION HELPERS ---
 
   /**
@@ -471,7 +462,9 @@ export async function secureFetch(url, options = {}, retries = 3) {
     try {
       const html = await response.clone().text();
       // No trailing \b: the closing quote is followed by a space or '>', which is not a word boundary.
-      return /\bid\s*=\s*["']hc-account-link["']/i.test(html);
+      // A logged-out game page is the public landing page: outer-signup and no #pCC (checked live 2026-12-23).
+      return /\bid\s*=\s*["']hc-account-link["']/i.test(html)
+        || (/\bid\s*=\s*["']outer-signup["']/i.test(html) && !/\bid\s*=\s*["']pCC["']/.test(html));
     } catch {
       return false;
     }

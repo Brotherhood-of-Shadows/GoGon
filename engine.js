@@ -23,6 +23,7 @@ import { checkGuildConflicts } from './app_modules/GuildConflicts.js';
 import { autoJoinAllGroups, checkAndSwapGear } from './app_modules/QoL.js';
 import { checkGuildMessages } from './app_modules/GuildMessages.js';
 import { runCatalogSync } from './catalog/catalogTask.js';
+import { ensureLogin } from './session.mjs';
 
 // --- Task Configuration ---
 // Using a Map allows for easy lookup by task name.
@@ -107,6 +108,14 @@ const tasks = new Map([
 		handler: runCatalogSync,
 		interval: 60 * 1000,
 		activeOnStart: false,
+		timerId: null,
+	}],
+	// AC-AUTH-002: one shared login check for every module. Between checks, secureFetch signs in
+	// again when a response shows the session has ended.
+	[ 'SessionCheck', {
+		handler: () => ensureLogin(),
+		interval: 5 * 60 * 1000,
+		activeOnStart: true,
 		timerId: null,
 	}],
 ]);

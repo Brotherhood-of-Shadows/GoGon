@@ -20,6 +20,7 @@ mock.module(new URL('../../app_modules/QoL.js', import.meta.url).href, {
     namedExports: { autoJoinAllGroups: pendingRun('Groups'), checkAndSwapGear: pendingRun('AutoGearSwap') },
 });
 mock.module(new URL('../../utils.js', import.meta.url).href, { namedExports: { flushAllBatches: () => {} } });
+mock.module(new URL('../../session.mjs', import.meta.url).href, { namedExports: { ensureLogin: pendingRun('SessionCheck') } });
 
 const engine = await import('../../engine.js');
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r)); };
@@ -34,7 +35,7 @@ beforeEach(async () => {
 });
 
 test('CTRL-TASK-003: stable module identifiers, in registry order', () => {
-    assert.deepEqual(engine.listModuleIds(), ['SuperElites', 'BountyBoard', 'Crates', 'Titans', 'Ladder', 'Shoutbox', 'GameUpdates', 'Relics', 'GuildConflicts', 'Groups', 'AutoGearSwap', 'GuildMessages', 'CatalogSync']);
+    assert.deepEqual(engine.listModuleIds(), ['SuperElites', 'BountyBoard', 'Crates', 'Titans', 'Ladder', 'Shoutbox', 'GameUpdates', 'Relics', 'GuildConflicts', 'Groups', 'AutoGearSwap', 'GuildMessages', 'CatalogSync', 'SessionCheck']);
 });
 
 test('CTRL-TASK-003: persisted preferences override enablement and interval at boot; invalid ones are ignored', (t) => {
