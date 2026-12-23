@@ -2,9 +2,9 @@
 
 import { LOG, WARN, ERR } from './core.js';
 // We need sendAndGetMessageId and editDiscordMessage from your utils for the live counter
-import { secureFetch, sendAndGetMessageId, editDiscordMessage } from '../utils.js';
+import { sendAndGetMessageId, editDiscordMessage } from '../utils.js';
+import { fetchConflicts } from './conflictFeed.js';
 import { conflictWebhook } from '../webhooks.js'; // Assuming you have these
-import { apiEndpoints } from '../game_modules/API.js';
 import { getSetting } from '../config/runtime.mjs';
 import {
     getObject,
@@ -164,16 +164,7 @@ function composeConflictMessage(conflict, isUpdate = false, isFinished = false) 
 export async function checkGuildConflicts() {
     LOG('conflicts', 'Checking for guild conflicts...');
     try {
-        const response = await secureFetch(apiEndpoints.guild.conflicts);
-        if (!response.ok) throw new Error(`Failed to fetch guild conflicts. Status: ${response.status}`);
-
-        const data = await response.json();
-        if (!data || !data.s) {
-            WARN('conflicts', `Guild conflicts fetch failed: ${data?.e?.message || 'Unknown error'}`);
-            return;
-        }
-
-        const activeConflicts = data.r?.conflicts || [];
+        const activeConflicts = await fetchConflicts();
         const activeConflictIds = new Set(activeConflicts.map(c => c.id));
 
         // Load current state from DB (tolerates legacy list-wrapped or multiply-stringified values)

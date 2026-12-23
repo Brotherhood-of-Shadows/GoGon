@@ -4,6 +4,7 @@
 
 import { LOG, WARN, ERR } from './core.js';
 import { secureFetch } from '../utils.js';
+import { recentConflicts } from './conflictFeed.js';
 import { apiEndpoints } from '../game_modules/API.js';
 import {
     getObject,
@@ -82,22 +83,6 @@ async function equipItem(inventoryId) {
     }
 }
 
-/**
- * Checks if the player's guild is currently in a conflict.
- * @returns {Promise<boolean>}
- */
-async function isGuildInConflict() {
-    try {
-        const response = await secureFetch(apiEndpoints.guild.conflicts);
-        const data = await response.json();
-        return data.s && data.r?.conflicts && data.r.conflicts.length > 0;
-    } catch (error) {
-        ERR('gearSwap', 'Could not determine conflict status', error);
-        return false;
-    }
-}
-
-
 // --- Main Public Functions ---
 
 export async function autoJoinAllGroups() {
@@ -122,7 +107,13 @@ export async function checkAndSwapGear() {
     }
     
     LOG('gearSwap', 'Checking conflict status for potential gear swap...');
-    const inConflict = await isGuildInConflict();
+    let inConflict;
+    try {
+        inConflict = (await recentConflicts()).length > 0;
+    } catch (error) {
+        ERR('gearSwap', 'Conflict status unknown; keeping the current gear', error);
+        return;
+    }
     const desiredState = inConflict ? 'war' : 'peace';
     
     // Scalar state saved with setObject; legacy list-wrapped values are unwrapped. MON-TASK-002 / AC-MON-003

@@ -10,13 +10,18 @@ process.env.GG_WAR_GEAR_IDS = '3,4';
 
 const TEN_DAYS_MS = 864_000_000;
 const calls = { equip: [], sent: [], edited: [] };
-const fixtures = { conflicts: [], equipped: [1, 2], equipStatus: 200 };
+const fixtures = { conflicts: [], equipped: [1, 2], equipStatus: 200, conflictsResponse: null };
+let conflictFetches = 0;
 const json = body => ({ ok: true, status: 200, json: async () => body });
 
 mock.module(new URL('../../utils.js', import.meta.url).href, {
     namedExports: {
         secureFetch: async (url) => {
-            if (url.includes('subcmd=conflicts')) return json({ s: true, r: { conflicts: fixtures.conflicts } });
+            if (url.includes('subcmd=conflicts')) {
+                conflictFetches++;
+                if (fixtures.conflictsResponse) return fixtures.conflictsResponse();
+                return json({ s: true, r: { conflicts: fixtures.conflicts } });
+            }
             if (url.includes('subcmd=equipitem')) {
                 calls.equip.push(url);
                 return { ok: fixtures.equipStatus === 200, status: fixtures.equipStatus };
@@ -30,6 +35,7 @@ mock.module(new URL('../../utils.js', import.meta.url).href, {
 
 const db = await import('../../_gg_data/handler/gg_database.js');
 const { COOLDOWNS } = await import('../../app_modules/constants.js');
+const { setAccountScope } = await import('../../config/accountScope.mjs');
 const { checkGuildConflicts } = await import('../../app_modules/GuildConflicts.js');
 const { checkAndSwapGear } = await import('../../app_modules/QoL.js');
 
@@ -46,6 +52,10 @@ beforeEach(async () => {
     fixtures.conflicts = [];
     fixtures.equipped = [1, 2];
     fixtures.equipStatus = 200;
+    fixtures.conflictsResponse = null;
+    conflictFetches = 0;
+    setAccountScope(null); // a new account session never reuses the previous conflict answer
+    setAccountScope('env');
 });
 
 test('owner-locked GvG cooldown is exactly 10 days', () => {
@@ -117,6 +127,37 @@ test('AC-MON-003: a failed equip leaves current_gear_state unchanged for retry',
     await checkAndSwapGear();
     assert.equal(calls.equip.length, 2);
     assert.equal(await db.getObject('current_gear_state', ''), 'peace');
+});
+
+test('AC-MON-003: an unknown conflict status never changes gear', async t => {
+    t.mock.method(console, 'error', () => {});
+    await db.setObject('current_gear_state', 'war');
+    fixtures.equipped = [3, 4];
+    for (const answer of [
+        () => { throw new Error('timeout'); },
+        () => ({ ok: false, status: 503 }),
+        () => json({ s: false, e: { message: 'Unknown Command' } }),
+    ]) {
+        fixtures.conflictsResponse = answer;
+        await checkAndSwapGear();
+        assert.equal(calls.equip.length, 0);
+        assert.equal(await db.getObject('current_gear_state', ''), 'war');
+    }
+});
+
+test('AC-MON-003: AutoGearSwap reuses the GuildConflicts answer for a minute, then fetches its own', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    await db.setObject('current_gear_state', 'peace');
+    await checkGuildConflicts();
+    await checkAndSwapGear();
+    assert.equal(conflictFetches, 1);
+    t.mock.timers.tick(60_000);
+    await checkAndSwapGear();
+    assert.equal(conflictFetches, 2);
+    setAccountScope(null);
+    setAccountScope('env');
+    await checkAndSwapGear();
+    assert.equal(conflictFetches, 3, 'another account session never reuses the answer');
 });
 
 test('AC-MON-003: gear already matching the target only records the state', async () => {

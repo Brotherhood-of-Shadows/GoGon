@@ -4,15 +4,19 @@
 spec:
   id: "game-monitors-v1"
   status: draft
-  version: "1.8.0"
+  version: "1.9.0"
   created: "2026-09-22"
-  updated: "2026-10-13"
+  updated: "2026-12-23"
 
   version_policy:
     sync_group: "business-domain"
     depends_on: ["data-model", "security"]
 
   changelog:
+    - version: "1.9.0"
+      date: "2026-12-23"
+      changes:
+        - "AC-MON-003: an unknown conflict status (failed request or rejected response) keeps the current gear; it used to count as peace. AutoGearSwap reuses the GuildConflicts answer for up to a minute (app_modules/conflictFeed.js) and fetches its own when there is none."
     - version: "1.8.0"
       date: "2026-10-13"
       changes:
@@ -108,6 +112,9 @@ domain:
     - given: Equip item call fails due to inventory lock or server error
       when: checkAndSwapGear() executes
       then: Logs ERR and leaves current_gear_state unchanged so retry can occur on next iteration
+    - given: The conflict status cannot be read
+      when: checkAndSwapGear() executes
+      then: Logs ERR and changes neither the equipped gear nor current_gear_state
   - id: AC-MON-004
     statement: Quality of Life auto-joining hunting groups
     scenarios:
@@ -305,6 +312,9 @@ acceptance_criteria:
       - given: "Equip item call fails due to inventory lock or server error"
         when: "checkAndSwapGear() executes"
         then: "Logs ERR and leaves current_gear_state unchanged so retry can occur on next iteration"
+      - given: "The conflict status cannot be read"
+        when: "checkAndSwapGear() executes"
+        then: "Logs ERR and changes neither the equipped gear nor current_gear_state"
 
   - id: AC-MON-004
     description: "Quality of Life auto-joining hunting groups"
