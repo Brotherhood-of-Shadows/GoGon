@@ -1,0 +1,16 @@
+# One GoGon site: arena, chests and guide
+
+Status: implemented (pending review)
+Project: specs/project.yaml
+Related domains: specs/catalog-sync.spec.yaml, specs/discord-integration.spec.yaml
+Target files: arena/, catalog/catalogReader.js, gateway/, compose.public.yaml, discord_modules/, config/registry.mjs
+
+Owner decisions, 2026-12-24: everything lives under `/gogon`, behind the account made on Discord. The rule for
+every page is to keep it simple: its users are not technical.
+
+- AC-1: `/gogon/arena`, `/gogon/chests` and `/gogon/guide` share one sign-in; `/arena/` links redirect.
+- AC-2: `/gogon-register`, `/gogon-recovery` and `/gogon-delete` replace the `/arena-` commands; accounts are kept.
+- AC-3: the chests page answers in words where to look for a chest and what a realm gives, with levels from the Guide.
+- AC-4: the guide page filters and sorts every kind by any stored stat, type or related name, highest first unless changed.
+- AC-5: a list is read from MySQL at most every 10 minutes and filtered in the browser.
+- AC-6: view preferences stay in the browser's local storage; they can be lost without harm.

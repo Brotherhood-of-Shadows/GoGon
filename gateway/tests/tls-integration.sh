@@ -13,7 +13,7 @@
 #     through the loopback admin API and served to clients that send no SNI;
 #   - a newer release replaces it without a restart;
 #   - /imob/ reaches a separate upstream with its own CSP and no cookies;
-#   - /arena/ does too, and receives its own cookie only;
+#   - /gogon/ does too, and receives its own cookie only; old /arena/ links go there;
 #   - the admin API (2019) is not reachable from another container.
 set -euo pipefail
 
@@ -140,21 +140,25 @@ if grep -qiE '^(server|set-cookie):|^content-security-policy: default-src' "$WOR
 fi
 [ "$(public_https -o /dev/null -w '%{http_code}' "https://$IP/imob-other")" = 404 ]
 
-echo "== /arena/ receives its own cookie only"
+echo "== /gogon/ receives its own cookie only, and old /arena/ links go there"
 cat > "$WORK/arena.Caddyfile" <<'CADDY'
 http://:8080 {
 	header Content-Security-Policy "script-src arena"
-	header Set-Cookie "gg_arena=fixture; Path=/arena/"
+	header Set-Cookie "gg_arena=fixture; Path=/gogon/"
 	respond "{uri} {http.request.header.Cookie}"
 }
 CADDY
 docker run -d --name "$P-arena" --network "$P-imob-proxy" --network-alias gogon-arena \
 	-v "$WORK/arena.Caddyfile:/etc/caddy/arena.Caddyfile:ro" --entrypoint caddy "$P-web" \
 	run --config /etc/caddy/arena.Caddyfile --adapter caddyfile > /dev/null
-wait_for public_https --fail -o /dev/null "https://$IP/arena/"
-answer="$(public_https -o /dev/null -w '%{http_code} %{redirect_url}' "https://$IP/arena?arena=moves")"
-[ "$answer" = "308 https://$IP/arena/?arena=moves" ]
-answer="$(public_https --fail -D "$WORK/arena-headers" -H 'Cookie: session=fixture; gg_arena=own' "https://$IP/arena/api/me?x=1")"
+wait_for public_https --fail -o /dev/null "https://$IP/gogon/"
+answer="$(public_https -o /dev/null -w '%{http_code} %{redirect_url}' "https://$IP/gogon?x=1")"
+[ "$answer" = "308 https://$IP/gogon/?x=1" ]
+for old in arena arena/ arena/index.html; do
+	answer="$(public_https -o /dev/null -w '%{http_code} %{redirect_url}' "https://$IP/$old?arena=moves")"
+	[ "$answer" = "308 https://$IP/gogon/arena?arena=moves" ]
+done
+answer="$(public_https --fail -D "$WORK/arena-headers" -H 'Cookie: session=fixture; gg_arena=own' "https://$IP/gogon/api/me?x=1")"
 [ "$answer" = '/api/me?x=1 gg_arena=own' ]
 grep -qi '^content-security-policy: script-src arena' "$WORK/arena-headers"
 grep -qi '^set-cookie: gg_arena=fixture' "$WORK/arena-headers"
@@ -163,7 +167,7 @@ grep -qi '^strict-transport-security: max-age=31536000; includeSubDomains' "$WOR
 echo "== an app that is down answers 502 and the other keeps working"
 docker stop -t 1 "$P-imob" > /dev/null
 [ "$(public_https -o /dev/null -w '%{http_code}' "https://$IP/imob/")" = 502 ]
-[ "$(public_https -o /dev/null -w '%{http_code}' "https://$IP/arena/")" = 200 ]
+[ "$(public_https -o /dev/null -w '%{http_code}' "https://$IP/gogon/")" = 200 ]
 
 echo "== the admin API is not reachable from another container"
 if certbot_run --network "$P-edge" --entrypoint python3 "$P-certbot" \

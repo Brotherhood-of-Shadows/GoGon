@@ -2,6 +2,7 @@
 // /chests: the realms where a chest was found, or the chests found in a realm, most found first.
 import { SlashCommandBuilder, escapeMarkdown } from 'discord.js';
 import { getConnection } from '../_gg_data/handler/gg_database.js';
+import { getSetting } from '../config/runtime.mjs';
 
 const MAX_ROWS = 25;
 const MAX_SPOTS = 3;
@@ -75,6 +76,8 @@ export async function handleChestsCommand(interaction) {
         lines.push(line);
     }
     const shown = lines.length - header;
+    const site = getSetting('GG_SITE_URL').trim();
+    if (site) lines.push('', `[Open on the GoGon site](${site}chests?${chest ? 'chest' : 'realm'}=${encodeURIComponent(chest ? spots[0].chest_name : spots[0].realm_name).replace(/[()]/g, c => (c === '(' ? '%28' : '%29'))})`);
     const title = chest ? spots[0].chest_name : `${spots[0].realm_name} • Level ${levelOf(spots[0].realm_name) ?? '?'}`;
     const [one, many] = chest ? ['realm', 'realms'] : ['kind of chest', 'kinds of chest'];
     const count = `${ranked.length} ${ranked.length === 1 ? one : many}`;

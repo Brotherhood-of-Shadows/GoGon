@@ -202,6 +202,24 @@ const BROWSE_SQL = Object.freeze({
         match: { realm: 's.realm_id = ?' }, refs: { realm: 'realms' } },
 });
 
+const RANK_CASE = `CASE ${CREATURE_RANKS.map(rank => `WHEN ${RANK_SQL[rank]} THEN '${rank}'`).join(' ')} END`;
+// What index() adds to each kind's level and BROWSE_NUMBERS: text groups, and the names of related entries.
+const INDEX_SQL = Object.freeze({
+    item: { groups: { Type: 's.stat_type', Rarity: 's.rarity', Set: 's.setName' }, stored: 's.enhancements',
+        related: ['Dropped by', 'SELECT cd.item_id AS id, c.name FROM creature_drops cd JOIN creatures c ON c.id = cd.creature_id'] },
+    creature: { groups: { Class: 's.stat_class', Rank: RANK_CASE },
+        related: ['Drops', 'SELECT cd.creature_id AS id, i.name FROM creature_drops cd JOIN items i ON i.id = cd.item_id'] },
+    realm: { groups: { 'Master realm': '(SELECT m.name FROM master_realms m WHERE m.id = s.master_realm_id)' },
+        related: ['Creatures', 'SELECT rc.realm_id AS id, c.name FROM realm_creatures rc JOIN creatures c ON c.id = rc.creature_id'] },
+    master_realm: { groups: {}, related: ['Realms', 'SELECT master_realm_id AS id, name FROM realms WHERE master_realm_id IS NOT NULL'] },
+    relic: { groups: { Realm: 'r.name' } },
+    quest: { groups: { Realm: 'r.name' } },
+    shop: { groups: { Realm: 'r.name' }, stored: 's.items', related: ['Sells'] },
+});
+const parsedArray = value => { try { return asArray(JSON.parse(value)); } catch { return []; } };
+// The fsdatabase snapshot escapes some apostrophes: Mentu\'s Set.
+const plainName = value => (value === null || value === undefined ? null : String(value).replaceAll("\\'", "'"));
+
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 const invalidFilter = (key, message) => new CatalogError('invalid', message, { field: key });
@@ -280,7 +298,7 @@ const SEARCH_SQL = Object.freeze({
 
 /**
  * @param {{db: {query: Function}}} deps Migrated catalog connection (read-only use).
- * @returns {{search: Function, findExact: Function, card: Function, browse: Function, filterValues: Function,
+ * @returns {{index: Function, search: Function, findExact: Function, card: Function, browse: Function, filterValues: Function,
  *     resolveFilterValue: Function}} Reader.
  */
 export function createCatalogReader({ db }) {
@@ -399,6 +417,36 @@ export function createCatalogReader({ db }) {
     };
 
     return {
+        /** Every entry of a kind in a compact form, for a page that filters and sorts by itself.
+         * @param {string} kind Catalog kind.
+         * @returns {Promise<{kind: string, groups: string[], numbers: string[], related: string|null, entries: Array<Array>}>}
+         *   entries: [id, name, level, group values, numbers, related names, item enhancements by name], in the order of the headers.
+         */
+        async index(kind) {
+            validKind(kind);
+            const { groups, related, stored } = INDEX_SQL[kind];
+            const { from, level } = BROWSE_SQL[kind];
+            const numbers = Object.values(BROWSE_NUMBERS[kind]);
+            const cols = ['s.id', 's.name', `${level ?? 'r.min_level'} AS level`, ...Object.values(groups).map((sql, i) => `${sql} AS g${i}`),
+                ...numbers.map(({ sql }, i) => `${sql} AS n${i}`), ...(stored ? [`${stored} AS stored_list`] : [])];
+            const rows = await db.query(`SELECT ${cols.join(', ')} FROM ${from} WHERE s.name IS NOT NULL ORDER BY s.id`);
+            const names = new Map();
+            for (const row of related?.[1] ? await db.query(related[1]) : []) {
+                const id = Number(row.id);
+                if (!names.has(id)) names.set(id, []);
+                names.get(id).push(plainName(row.name));
+            }
+            return {
+                kind, groups: Object.keys(groups), numbers: numbers.map(({ label }) => label), related: related?.[0] ?? null,
+                entries: rows.map(row => {
+                    const list = stored ? parsedArray(row.stored_list) : [];
+                    return [Number(row.id), plainName(row.name), int(row.level), Object.keys(groups).map((_, i) => plainName(row[`g${i}`])), numbers.map((_, i) => int(row[`n${i}`])),
+                        kind === 'shop' ? list.map(item => text(item?.itemName)).filter(Boolean) : names.get(Number(row.id)) ?? [],
+                        kind === 'item' ? Object.fromEntries(list.filter(e => text(e?.name) && int(e.value) !== null).map(e => [text(e.name), int(e.value)])) : {}];
+                }),
+            };
+        },
+
         /** AC-1: up to 25 entries whose names contain the text; prefix matches first, then shorter names.
          * @param {string} kind Catalog kind.
          * @param {string} query 0-64 characters; empty returns the newest entries.

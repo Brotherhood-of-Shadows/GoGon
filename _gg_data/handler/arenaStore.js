@@ -46,7 +46,7 @@ export function createArenaStore(db, { now = Date.now } = {}) {
         /** Creates the one account a Discord user may have. @returns {Promise<string>} The login. */
         async register(discordUserId, { login, password }) {
             const name = username(login);
-            if (await accountOf(discordUserId)) throw new ArenaError('exists', 'You already have an arena account.');
+            if (await accountOf(discordUserId)) throw new ArenaError('exists', 'You already have a GoGon account.');
             const hash = passwordHash(password);
             try {
                 await db.query('INSERT INTO arena_accounts (discord_user_id, username, password_hash, created_at) VALUES (?, ?, ?, ?)', [discordUserId, name, hash, iso()]);
@@ -61,7 +61,7 @@ export function createArenaStore(db, { now = Date.now } = {}) {
         async resetPassword(discordUserId, password) {
             const hash = passwordHash(password);
             const account = await accountOf(discordUserId);
-            if (!account) throw new ArenaError('missing', 'You have no arena account. Use /arena-register.');
+            if (!account) throw new ArenaError('missing', 'You have no GoGon account. Use /gogon-register.');
             await db.transaction(async tx => {
                 await tx.query('UPDATE arena_accounts SET password_hash = ? WHERE id = ?', [hash, account.id]);
                 await tx.query('DELETE FROM arena_sessions WHERE account_id = ?', [account.id]);
@@ -72,7 +72,7 @@ export function createArenaStore(db, { now = Date.now } = {}) {
         /** Deletes the account and everything it owns; `confirmation` must be its login. */
         async deleteAccount(discordUserId, confirmation) {
             const account = await accountOf(discordUserId);
-            if (!account) throw new ArenaError('missing', 'You have no arena account.');
+            if (!account) throw new ArenaError('missing', 'You have no GoGon account.');
             if (String(confirmation ?? '').trim().toLowerCase() !== account.username) throw new ArenaError('invalid', 'That is not your login. Nothing was deleted.');
             await db.transaction(async tx => {
                 // Results first: their setup reference has no cascade.

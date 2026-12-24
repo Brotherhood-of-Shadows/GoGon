@@ -16,21 +16,21 @@ Law 13.709/2018, "LGPD"). Use of the service is also governed by our [Terms of U
 | FallenSword character names you enter (for example in `/buff`, `/bebuff`, `/checkbuffs`) | You | To perform the requested game action or look-up | Legitimate interest (art. 7, IX) |
 | FallenSword game content: character and guild names, shoutbox and guild chat messages, ladder, conflict, bounty, Titan, Super Elite, relic and crate events, game updates | FallenSword, read by our game character | To post community notifications to the Discord channels chosen by the server administrators | Legitimate interest of the guild community (art. 7, IX), limited to content already visible to that character in the game |
 | Game catalog data (items, creatures, realms, relics, quests) | Public FallenSword Guide and game tooltips | Catalog look-ups and new-item announcements | Not personal data |
-| Arena account, only if you create one with `/arena-register`: your Discord user ID, the login you choose, a one-way hash of your password, the setups you save and the arena IDs and results you record | You | To sign you in to the arena site and show you your own results. The arena's master user, a Brotherhood of Shadows administrator, can see every account's login, Discord ID, setups used and results | Performance of the service you request (art. 7, V) |
+| GoGon site account, only if you create one with `/gogon-register`: your Discord user ID, the login you choose, a one-way hash of your password, the setups you save and the arena IDs and results you record | You | To sign you in to the GoGon site (arena, chests and guide) and show you your own arena results. The arena's master user, a Brotherhood of Shadows administrator, can see every account's login, Discord ID, setups used and results | Performance of the service you request (art. 7, V) |
 | Operator data: game-account credentials, dashboard administrator name, an audit log of operator actions and denied dashboard requests (including the requesting network address) | Brotherhood of Shadows administrators | To run, secure and audit the service | Legitimate interest in security (art. 7, IX) |
 
 We do not process sensitive personal data on purpose, do not sell or rent personal data, do not use
 it for advertising or profiling, and do not read Discord message content outside GoGon's own
 commands, except the chest channel: its history is read once to collect which chest was found where
-and when. Only that is stored, never who found it or any other message. The bot uses no tracking cookies; the operator dashboard and the arena site use a session cookie
-only for signed-in users.
+and when. Only that is stored, never who found it or any other message. The bot uses no tracking cookies; the operator dashboard and the GoGon site use a session cookie
+only for signed-in users, and the site's pages keep your filters and preferences in your own browser.
 
 ## 2. Retention
 
 | Data | How long |
 | --- | --- |
 | Discord interaction data and character names typed in commands | Only while the request is handled; not stored in GoGon's database |
-| Arena account, setups and results | Until you delete the account with `/arena-delete`, which erases all of it at once. Sign-ins expire after 14 days |
+| GoGon site account, setups and results | Until you delete the account with `/gogon-delete`, which erases all of it at once. Sign-ins expire after 14 days |
 | Notifications waiting to be sent to Discord | Until sent, then deleted 7 days after delivery; failed notifications stay until an administrator retries or discards them |
 | Lists of already-posted game events | Event identifiers only, the most recent 100 to 500 per notification type |
 | Chests found in the game: chest name, realm, coordinates and time, without the player | Kept indefinitely; not personal data |
@@ -46,7 +46,8 @@ We share data only as needed to run the service:
 - **Discord Inc.** (United States) receives the replies and notifications GoGon posts and processes
   your interactions with the bot under Discord's own Privacy Policy.
 - **Hunted Cow Studios Ltd.** (United Kingdom) receives the game requests GoGon makes, including
-  character names you enter in commands.
+  character names you enter in commands. The site's guide page loads game pictures from its image server,
+  which therefore sees your network address.
 - **Our hosting provider** stores GoGon's server, database and logs.
 
 Transfers to these countries happen because the service runs on their platforms, as allowed by
@@ -55,8 +56,8 @@ data when required by law or a competent authority.
 
 ## 4. Security
 
-GoGon's database is reachable only from inside its private container network, arena passwords are
-stored only as scrypt hashes, the arena site is served over HTTPS, the operator dashboard
+GoGon's database is reachable only from inside its private container network, GoGon site passwords are
+stored only as scrypt hashes, the GoGon site is served over HTTPS, the operator dashboard
 listens only on the server's local interface, game-account credentials are encrypted at rest, and
 logs and dashboard responses are designed to exclude passwords, cookies, tokens and webhook
 addresses. No system is perfectly secure; we will notify affected people and the ANPD of a security
@@ -67,8 +68,8 @@ incident when LGPD art. 48 requires it.
 Under LGPD art. 18 you may ask us to: confirm whether we process your data; access it; correct
 incomplete, inaccurate or outdated data; anonymize, block or delete unnecessary or excessive data;
 port it; learn with whom we share it; and object to processing based on legitimate interest. We
-answer within 15 days (LGPD art. 19). Arena account data can be erased at any time with
-`/arena-delete`. Because GoGon stores almost no other data about Discord users, many
+answer within 15 days (LGPD art. 19). GoGon site account data can be erased at any time with
+`/gogon-delete`. Because GoGon stores almost no other data about Discord users, many
 requests will concern notifications already posted in Discord, which server moderators can remove.
 You may also complain to the National Data Protection Authority (ANPD, <https://www.gov.br/anpd>).
 

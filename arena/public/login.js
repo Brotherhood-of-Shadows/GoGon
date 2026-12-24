@@ -13,7 +13,7 @@ document.getElementById('loginForm').addEventListener('submit', async (event) =>
     if (response.ok) return window.location.reload();
     message.textContent = (await response.json()).error;
   } catch {
-    message.textContent = 'The arena site did not answer. Try again.';
+    message.textContent = 'The site did not answer. Try again.';
   }
   button.disabled = false;
 });

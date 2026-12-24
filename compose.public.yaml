@@ -12,7 +12,7 @@ services:
     init: true
     restart: unless-stopped
     environment:
-      GG_ARENA_URL: "${GG_ARENA_URL:?Set GG_ARENA_URL in .env}"
+      GG_SITE_URL: "${GG_SITE_URL:?Set GG_SITE_URL in .env}"
       GG_ARENA_MASTER_DISCORD_ID: "${GG_ARENA_MASTER_DISCORD_ID:-}"
       GG_MYSQL_HOST: mysql
       GG_MYSQL_PORT: "3306"

@@ -20,7 +20,7 @@ spec:
     - version: "1.10.0"
       date: "2026-12-24"
       changes:
-        - "/arena-register, /arena-recovery and /arena-delete (specs/tasks/2026-12-arena.md) manage arena site accounts through private modals (arena: components)."
+        - "/gogon-register, /gogon-recovery and /gogon-delete (specs/tasks/2026-12-gogon-site.md) manage GoGon site accounts through private modals (arena: components)."
         - "Master Caster (141): /buff casts it before the meta buffs, whose floor becomes 180; /bebuff casts it twice after the potions (levels 208 and 209) with a floor of 209. When it cannot be cast the previous floors (175, 200) apply."
     - version: "1.9.0"
       date: "2026-11-04"
@@ -100,7 +100,7 @@ domain:
     - given: Valid GG_DISCORD_TOKEN, GG_DISCORD_APP_ID, and GG_DISCORD_GUILD_ID in .env
       when: setupDiscord() is called during startup
       then: Registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /guide (including the browse subcommand group),
-        /about, /chests, /arena-register, /arena-recovery and /arena-delete with Discord REST API and binds interaction event listeners, including /guide autocomplete and guide
+        /about, /chests, /gogon-register, /gogon-recovery and /gogon-delete with Discord REST API and binds interaction event listeners, including /guide autocomplete and guide
         components
     - given: Discord credentials missing from .env
       when: setupDiscord() is evaluated in app.mjs
@@ -268,7 +268,7 @@ acceptance_criteria:
     description: "Slash command registration and command routing"
     given: "Valid GG_DISCORD_TOKEN, GG_DISCORD_APP_ID, and GG_DISCORD_GUILD_ID in .env"
     when: "setupDiscord() is called during startup"
-    then: "Registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /guide (including the browse subcommand group), /about, /chests, /arena-register, /arena-recovery and /arena-delete with Discord REST API and binds interaction event listeners, including /guide autocomplete and guide components"
+    then: "Registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /guide (including the browse subcommand group), /about, /chests, /gogon-register, /gogon-recovery and /gogon-delete with Discord REST API and binds interaction event listeners, including /guide autocomplete and guide components"
     error_cases:
       - given: "Discord credentials missing from .env"
         when: "setupDiscord() is evaluated in app.mjs"

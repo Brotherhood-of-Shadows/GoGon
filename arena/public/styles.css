@@ -507,7 +507,7 @@ input:focus, select:focus {
   font-size: 0.88rem;
 }
 
-.hidden { display: none !important; }
+.hidden, [hidden] { display: none !important; }
 
 /* v5 Auto-Solve Tournament Meta Styles */
 .auto-tourney-bar {
@@ -663,3 +663,36 @@ input:focus, select:focus {
 #itemPicker { width: min(960px, 94vw); max-height: 88vh; color: var(--text); overflow: auto; }
 #itemPicker::backdrop { background: rgba(0, 0, 0, 0.6); }
 #historyView .table-wrapper, #accountHistoryView .table-wrapper { margin-top: 12px; }
+
+/* GoGon site: shared navigation, chests and guide */
+.site-nav { max-width: 1360px; margin: 0 auto 12px; display: flex; gap: 18px; }
+.site-nav a { color: var(--muted); text-decoration: none; font-weight: 600; padding: 4px 0; }
+.site-nav a:hover, .site-nav a[aria-current="page"] { color: var(--text); }
+.site-nav a[aria-current="page"] { border-bottom: 2px solid var(--primary); }
+.home-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.home-links a { color: var(--muted); text-decoration: none; }
+.home-links h2 { color: var(--text); }
+.home-links a:hover { border-color: var(--primary); }
+#filters .filter-bar { align-items: end; }
+#filters details { margin-bottom: 12px; }
+#filters summary { cursor: pointer; margin-bottom: 10px; }
+#filters .check { display: block; }
+#view a, .sheet a { color: var(--primary); }
+#view h2 { margin: 0 0 6px; }
+.answer { font-size: 1.15rem; margin: 0 0 6px; }
+#filters label { display: grid; gap: 4px; color: var(--muted); font-size: 0.85rem; }
+#kinds { margin: 0 0 12px; }
+.sort-button, .link-button { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.sort-button { font-weight: 600; white-space: nowrap; }
+.sort-button:hover { color: var(--text); }
+.link-button { color: var(--primary); }
+.link-button:hover { text-decoration: underline; }
+#details { margin: auto; }
+.sheet { width: min(760px, 94vw); max-height: 88vh; color: var(--text); overflow: auto; }
+.sheet::backdrop { background: rgba(0, 0, 0, 0.6); }
+.sheet h3 { margin: 16px 0 6px; font-size: 1rem; }
+.sheet ul { margin: 0; padding-left: 20px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; }
+.stored-text { white-space: pre-line; }

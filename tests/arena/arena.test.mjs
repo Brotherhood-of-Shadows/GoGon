@@ -14,7 +14,7 @@ const ORIGIN = 'https://203.0.113.7';
 const PASSWORD = 'a long enough password';
 const db = await getConnection();
 const store = createArenaStore(db);
-const server = createArenaServer({ store, url: `${ORIGIN}/arena/`, masterDiscordId: '900' });
+const server = createArenaServer({ store, db, url: `${ORIGIN}/gogon/`, masterDiscordId: '900' });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 after(async () => { server.close(); server.closeAllConnections(); await closeDatabase(); });
@@ -42,17 +42,19 @@ test('registration: one account per Discord user, unique logins, no weak passwor
 });
 
 test('without a session only the login page is served', async () => {
-    const page = await call('GET', '/');
-    assert.equal(page.status, 200);
-    assert.match(page.text, /login\.js/);
-    assert.doesNotMatch(page.text, /app\.js/);
-    for (const path of ['/app.js', '/api/me', '/api/catalog', '/api/setups', '/api/results', '/api/accounts']) assert.equal((await call('GET', path)).status, 401, path);
+    for (const path of ['/', '/arena', '/chests', '/guide']) {
+        const page = await call('GET', path);
+        assert.equal(page.status, 200);
+        assert.match(page.text, /login\.js/);
+        assert.doesNotMatch(page.text, /(app|site)\.js/);
+    }
+    for (const path of ['/app.js', '/guide.js', '/api/me', '/api/catalog', '/api/chests', '/api/guide/item', '/api/guide/item/1', '/api/setups', '/api/results', '/api/accounts']) assert.equal((await call('GET', path)).status, 401, path);
 });
 
 test('sign in: scoped secure cookie, wrong password and cross-origin refused', async () => {
     const good = await call('POST', '/api/login', { body: { username: 'ALICE', password: PASSWORD } });
-    assert.match(good.setCookie, /^gg_arena=[^;]+; Path=\/arena\/; HttpOnly; SameSite=Strict; Max-Age=\d+; Secure$/);
-    assert.match((await call('GET', '/', { cookie: good.setCookie.split(';')[0] })).text, /app\.js/);
+    assert.match(good.setCookie, /^gg_arena=[^;]+; Path=\/gogon\/; HttpOnly; SameSite=Strict; Max-Age=\d+; Secure$/);
+    assert.match((await call('GET', '/arena', { cookie: good.setCookie.split(';')[0] })).text, /app\.js/);
     assert.equal((await call('POST', '/api/login', { body: { username: 'alice', password: 'wrong password!' } })).status, 401);
     assert.equal((await call('POST', '/api/login', { body: { username: 'nobody', password: PASSWORD } })).status, 401);
     assert.equal((await call('POST', '/api/login', { body: { username: 'alice', password: PASSWORD }, headers: { origin: 'https://evil.example' } })).status, 403);
@@ -91,6 +93,47 @@ test('history: wins and losses per setup, private to the account, visible to the
     assert.deepEqual(accounts.map(a => [a.username, a.setups, a.wins, a.losses, a.pending]), [['alice', 2, 1, 1, 0], ['bob', 0, 0, 0, 0], ['owner', 0, 0, 0, 0]]);
     assert.equal((await call('GET', `/api/accounts/${accounts[0].id}`, { cookie: owner })).json.length, 2);
     assert.equal((await call('GET', `/api/accounts/${accounts[0].id}`, { cookie: bob })).status, 403);
+});
+
+test('pages: a final slash redirects, so relative links keep working', async () => {
+    const res = await fetch(`${base}/arena/?arena=moves`, { redirect: 'manual' });
+    assert.deepEqual([res.status, res.headers.get('location')], [308, '/gogon/arena?arena=moves']);
+});
+
+test('chests: one row per chest and realm, joined with the realm, unknown coordinates left out', async () => {
+    await db.query("INSERT INTO realms (id, name, min_level) VALUES (71, 'DARK CAVE', 40)");
+    for (const [at, realm, x, y] of [['2023-01-01', 'Dark Cave', -1, -1], ['2026-01-02', 'DARK CAVE', 1, 2], ['2026-01-03', 'DARK CAVE', 1, 2], ['2026-01-01', 'Lost Place', 3, 4]]) {
+        await db.query('INSERT INTO chest_spawns (found_at, chest_name, realm_name, x, y) VALUES (?, ?, ?, ?, ?)', [at, 'Gold Chest', realm, x, y]);
+    }
+    const { status, json } = await call('GET', '/api/chests', { cookie: await signIn('bob') });
+    assert.equal(status, 200);
+    assert.deepEqual(json.sort((a, b) => b.found - a.found), [
+        { chest: 'Gold Chest', realm: 'DARK CAVE', realmId: 71, level: 40, found: 3, last: '2026-01-03', spots: [[1, 2, 2]] },
+        { chest: 'Gold Chest', realm: 'Lost Place', realmId: null, level: null, found: 1, last: '2026-01-01', spots: [[3, 4, 1]] },
+    ]);
+});
+
+test('guide: compact lists with stats, ranks and drops, and one entry in full', async () => {
+    const cookie = await signIn('bob');
+    await db.query("INSERT INTO items (id, name, rarity, stats, enhancements) VALUES (81, ?, 'Rare', ?, ?)",
+        ["Mentu\\'s Ore", JSON.stringify({ type: 'Ring', level: 5, attack: 7 }), JSON.stringify([{ name: 'Find Item', value: 3 }])]);
+    await db.query("INSERT INTO creatures (id, name, stats, imageUrl) VALUES (91, 'Ore Bat (Elite)', ?, 'https://cdn2.fallensword.com/creatures/91.jpg')",
+        [JSON.stringify({ class: 'Beast', level: 9, xp: { min: 10, max: 20 } })]);
+    await db.query('INSERT INTO creature_drops (creature_id, item_id) VALUES (91, 81)');
+
+    const items = (await call('GET', '/api/guide/item', { cookie })).json;
+    assert.deepEqual(items.groups, ['Type', 'Rarity', 'Set']);
+    const ore = items.entries.find(([id]) => id === 81);
+    assert.deepEqual([ore[1], ore[2], ore[3], ore[4][items.numbers.indexOf('Attack')], ore[4][items.numbers.indexOf('Defense')], ore[5], ore[6]],
+        ["Mentu's Ore", 5, ['Ring', 'Rare', null], 7, null, ['Ore Bat (Elite)'], { 'Find Item': 3 }]);
+    const creatures = (await call('GET', '/api/guide/creature', { cookie })).json;
+    const bat = creatures.entries.find(([id]) => id === 91);
+    assert.deepEqual([bat[3], bat[4][creatures.numbers.indexOf('XP')], creatures.related, bat[5]], [['Beast', 'Elite'], 20, 'Drops', ["Mentu's Ore"]]);
+
+    for (const kind of ['realm', 'master_realm', 'relic', 'quest', 'shop']) assert.equal((await call('GET', `/api/guide/${kind}`, { cookie })).status, 200, kind);
+    const card = (await call('GET', '/api/guide/creature/91', { cookie })).json;
+    assert.deepEqual([card.name, card.imageUrl, card.relations.drops.total], ['Ore Bat (Elite)', 'https://cdn2.fallensword.com/creatures/91.jpg', 1]);
+    for (const path of ['/api/guide/creature/999', '/api/guide/creature/0', '/api/guide/spoon']) assert.equal((await call('GET', path, { cookie })).status, 404, path);
 });
 
 test('invalid input is refused', async () => {
@@ -153,11 +196,11 @@ test('Discord: register, recover and delete through private modals', async () =>
         assert.equal(replies[0], 64, 'only the user sees the answer');
         return replies[1];
     };
-    assert.match(await submit('arena-register', { login: 'Dora', password: PASSWORD }), /\*\*dora\*\* created/);
-    assert.match(await submit('arena-register', { login: 'dora2', password: PASSWORD }), /already have/);
-    assert.match(await submit('arena-recovery', { password: 'a brand new password' }), /New password set/);
+    assert.match(await submit('gogon-register', { login: 'Dora', password: PASSWORD }), /\*\*dora\*\* created/);
+    assert.match(await submit('gogon-register', { login: 'dora2', password: PASSWORD }), /already have/);
+    assert.match(await submit('gogon-recovery', { password: 'a brand new password' }), /New password set/);
     assert.ok(await store.signIn('dora', 'a brand new password'));
-    assert.match(await submit('arena-delete', { login: 'wrong' }), /Nothing was deleted/);
-    assert.match(await submit('arena-delete', { login: 'dora' }), /were deleted/);
+    assert.match(await submit('gogon-delete', { login: 'wrong' }), /Nothing was deleted/);
+    assert.match(await submit('gogon-delete', { login: 'dora' }), /were deleted/);
     assert.equal(await store.accountOf('700'), null);
 });

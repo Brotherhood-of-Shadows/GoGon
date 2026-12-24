@@ -1,7 +1,7 @@
-// arena/server.mjs - specs/tasks/2026-12-arena.md
-// The public arena site, in its own container: it can reach MySQL but holds no game, Discord or
-// dashboard credentials. The public Caddy terminates HTTPS and strips the /arena/ prefix, so every
-// link in public/ is relative. Accounts are created only through the Discord commands.
+// arena/server.mjs - specs/tasks/2026-12-arena.md, specs/tasks/2026-12-gogon-site.md
+// The public GoGon site (arena, chests, guide), in its own container: it can reach MySQL but holds no
+// game, Discord or dashboard credentials. The public Caddy terminates HTTPS and strips the /gogon/
+// prefix, so every link in public/ is relative; pages have no final slash, so they share one base. Accounts are created only through the Discord commands.
 //   - Everything except the login page needs a session (HttpOnly, SameSite=Strict cookie).
 //   - Writes also need a same-origin Origin header and a bounded JSON body.
 import fs from 'node:fs';
@@ -12,7 +12,10 @@ import { createMysqlClient } from '../_gg_data/handler/mysqlClient.js';
 import { createLimiter } from '../control-plane/limiter.mjs';
 import { VALIDATORS } from '../config/registry.mjs';
 import { getSetting } from '../config/runtime.mjs';
+import { MEDIA_BASE } from '../_gg_data/handler/mediaUrl.js';
+import { BROWSE_KINDS, createCatalogReader } from '../catalog/catalogReader.js';
 import { buildArenaCatalog } from './catalog.mjs';
+import { chestIndex } from './chests.mjs';
 
 const PORT = 8080; // inside the container
 const COOKIE = 'gg_arena';
@@ -23,14 +26,14 @@ const WINDOW_MS = 15 * 60_000;
 const STATUS = { invalid: 400, missing: 404, conflict: 409 };
 
 const asset = (name, type) => ({ body: fs.readFileSync(new URL(`./public/${name}`, import.meta.url)), type: `${type}; charset=utf-8` });
-const PAGE = asset('index.html', 'text/html');
+const PAGES = { '/': asset('home.html', 'text/html'), '/arena': asset('index.html', 'text/html'), '/chests': asset('chests.html', 'text/html'), '/guide': asset('guide.html', 'text/html') };
 const LOGIN_PAGE = asset('login.html', 'text/html');
 const PUBLIC_ASSETS = { '/login.js': asset('login.js', 'text/javascript'), '/styles.css': asset('styles.css', 'text/css') };
-const APP_ASSETS = Object.fromEntries(['mode.js', 'moves.js', 'engine.js', 'app.js', 'tracker.js'].map(name => [`/${name}`, asset(name, 'text/javascript')]));
+const APP_ASSETS = Object.fromEntries(['mode.js', 'moves.js', 'engine.js', 'app.js', 'tracker.js', 'site.js', 'chests.js', 'guide.js'].map(name => [`/${name}`, asset(name, 'text/javascript')]));
 
 const HEADERS = Object.freeze({
     // The page sets widths and spacing through style attributes; scripts stay limited to these files.
-    'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src data: ${MEDIA_BASE}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
@@ -75,16 +78,26 @@ async function readJson(req) {
 }
 
 /**
- * @param {{store: object, url: string, masterDiscordId?: string, now?: () => number}} options
- *   store: createArenaStore(); url: GG_ARENA_URL, which decides the cookie's path and Secure flag.
+ * @param {{store: object, db: {query: Function}, url: string, masterDiscordId?: string, now?: () => number}} options
+ *   store: createArenaStore(); db: migrated MySQL client, for the read-only lists; url: GG_SITE_URL, which decides the cookie's path and Secure flag.
  * @returns {http.Server} Not listening yet.
  */
-export function createArenaServer({ store, url, masterDiscordId = '', now = Date.now }) {
+export function createArenaServer({ store, db, url, masterDiscordId = '', now = Date.now }) {
     const site = new URL(url);
     const requests = createLimiter({ max: 300, windowMs: 60_000, now });
     const failuresByIp = createLimiter({ max: 20, windowMs: WINDOW_MS, now });
     const failuresByLogin = createLimiter({ max: 10, windowMs: WINDOW_MS, now });
-    let catalog = null;
+    const reader = createCatalogReader({ db });
+    const lists = new Map();
+    /** The JSON text of a list everyone shares, rebuilt at most every CATALOG_MS and once at a time. */
+    function sharedList(name, build) {
+        const cached = lists.get(name);
+        if (cached && now() - cached.at <= CATALOG_MS) return cached.json;
+        const json = build().then(JSON.stringify);
+        lists.set(name, { at: now(), json });
+        json.catch(() => lists.delete(name));
+        return json;
+    }
 
     const cookie = (value, maxAgeS) => `${COOKIE}=${value}; Path=${site.pathname}; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${site.protocol === 'https:' ? '; Secure' : ''}`;
     const tokenOf = req => (req.headers.cookie ?? '').split(';').map(part => part.trim()).find(part => part.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1) || null;
@@ -94,6 +107,11 @@ export function createArenaServer({ store, url, masterDiscordId = '', now = Date
     function send(res, status, body, headers = {}) {
         res.writeHead(status, { ...HEADERS, 'Content-Type': 'application/json; charset=utf-8', ...headers });
         res.end(JSON.stringify(body));
+    }
+    async function sendList(res, name, build) {
+        const json = await sharedList(name, build);
+        res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, max-age=600' });
+        res.end(json);
     }
     function sendAsset(res, { body, type }) {
         res.writeHead(200, { ...HEADERS, 'Content-Type': type });
@@ -120,14 +138,20 @@ export function createArenaServer({ store, url, masterDiscordId = '', now = Date
         const isMaster = Boolean(masterDiscordId) && account.discordUserId === masterDiscordId;
         const route = `${req.method} ${path.replace(/\/\d+$/, '/:id')}`;
         const id = Number(path.match(/\/(\d+)$/)?.[1]);
+        const [, kind, entryId] = (req.method === 'GET' && path.match(/^\/api\/guide\/([a-z_]+)(?:\/(\d{1,15}))?$/)) || [];
+        if (BROWSE_KINDS.includes(kind)) {
+            if (!entryId) return sendList(res, kind, () => reader.index(kind));
+            const card = id ? await reader.card(kind, id) : null;
+            if (!card) throw new HttpError(404, 'Not found.');
+            return send(res, 200, card);
+        }
         switch (route) {
             case 'GET /api/me': return send(res, 200, { username: account.username, master: isMaster });
             case 'POST /api/logout':
                 await store.signOut(token);
                 return send(res, 200, { ok: true }, { 'Set-Cookie': cookie('', 0) });
-            case 'GET /api/catalog':
-                if (!catalog || now() - catalog.at > CATALOG_MS) catalog = { at: now(), data: buildArenaCatalog(await store.catalogRows()) };
-                return send(res, 200, catalog.data);
+            case 'GET /api/catalog': return sendList(res, 'arena', async () => buildArenaCatalog(await store.catalogRows()));
+            case 'GET /api/chests': return sendList(res, 'chests', () => chestIndex(db));
             case 'GET /api/setups': return send(res, 200, await store.setups(account.id));
             case 'POST /api/setups': {
                 const { setups } = await readJson(req);
@@ -158,7 +182,7 @@ export function createArenaServer({ store, url, masterDiscordId = '', now = Date
     }
 
     async function handle(req, res) {
-        const { pathname: path } = new URL(req.url, 'http://arena');
+        const { pathname: path, search } = new URL(req.url, 'http://arena');
         if (requests.hit(clientOf(req)).limited) throw new HttpError(429, 'Too many requests. Wait a minute.');
         if (req.method === 'GET' && path === '/api/health') {
             await store.accountOf(''); // fails until gogon has applied the migrations
@@ -168,9 +192,14 @@ export function createArenaServer({ store, url, masterDiscordId = '', now = Date
         if (req.method !== 'GET' && req.headers.origin !== site.origin) throw new HttpError(403, 'Cross-origin request denied.');
         if (req.method === 'POST' && path === '/api/login') return login(req, res);
 
+        if (req.method === 'GET' && path !== '/' && PAGES[path.replace(/\/$/, '')] && path.endsWith('/')) {
+            res.writeHead(308, { ...HEADERS, Location: `${site.pathname}${path.slice(1, -1)}${search}` });
+            return res.end();
+        }
+
         const token = tokenOf(req);
         const account = token ? await store.session(token) : null;
-        if (req.method === 'GET' && (path === '/' || path === '/index.html')) return sendAsset(res, account ? PAGE : LOGIN_PAGE);
+        if (req.method === 'GET' && PAGES[path]) return sendAsset(res, account ? PAGES[path] : LOGIN_PAGE);
         if (!account) throw new HttpError(401, 'Sign in first.');
         if (req.method === 'GET' && APP_ASSETS[path]) return sendAsset(res, APP_ASSETS[path]);
         return api(req, res, path, account, token);
@@ -189,15 +218,15 @@ export function createArenaServer({ store, url, masterDiscordId = '', now = Date
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-    const url = getSetting('GG_ARENA_URL').trim();
+    const url = getSetting('GG_SITE_URL').trim();
     const invalid = url ? VALIDATORS['site-url'](url) : 'It is not set.';
     if (invalid) {
-        console.error(`[Arena] GG_ARENA_URL: ${invalid}`);
+        console.error(`[Arena] GG_SITE_URL: ${invalid}`);
         process.exit(1);
     }
     // No migrations here: the gogon container applies them, and two migrating processes could collide.
-    const store = createArenaStore(createMysqlClient());
-    createArenaServer({ store, url, masterDiscordId: getSetting('GG_ARENA_MASTER_DISCORD_ID').trim() })
+    const db = createMysqlClient();
+    createArenaServer({ store: createArenaStore(db), db, url, masterDiscordId: getSetting('GG_ARENA_MASTER_DISCORD_ID').trim() })
         .listen(PORT, '0.0.0.0', () => console.log(`[Arena] Serving ${url}`));
     for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(0));
 }

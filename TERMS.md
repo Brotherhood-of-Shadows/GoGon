@@ -19,8 +19,8 @@ FallenSword / Hunted Cow terms that apply to your game account.
 GoGon monitors FallenSword and posts game events (for example Super Elite kills, Titans, relics,
 conflicts, ladder, bounties, crates, game updates, shoutbox and guild messages) to Discord channels
 chosen by the server administrators. Members can use commands such as `/buff`, `/bebuff`,
-`/checkbuffs`, `/gvgcooldown` and catalog look-ups, and can create an account for the arena site with
-`/arena-register`. Catalog information comes from the public
+`/checkbuffs`, `/gvgcooldown` and catalog look-ups, and can create an account for the GoGon site with
+`/gogon-register`. Catalog information comes from the public
 FallenSword Guide and game tooltips and is shown as GoGon has recorded it.
 
 ## 3. Commands that act in the game

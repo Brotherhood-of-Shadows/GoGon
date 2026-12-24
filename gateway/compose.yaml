@@ -1,5 +1,5 @@
 # gateway/compose.yaml - specs/tasks/2026-12-public-gateway.md
-# The VPS's public HTTPS entrance (ports 80 and 443): /imob/ and /arena/. Moved here from the
+# The VPS's public HTTPS entrance (ports 80 and 443): /imob/ and /gogon/. Moved here from the
 # cookbook project. It is a separate Compose project, so updating GoGon never takes the sites down.
 #   cd gateway && docker compose up -d --build
 # caddy and certbot run cookbook's own scripts, names included: certbot's stored renewal settings

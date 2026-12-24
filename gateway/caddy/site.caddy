@@ -25,20 +25,24 @@
 	redir /imob /imob/{?query} 308
 	handle_path /imob/* {
 		reverse_proxy imob-caddy:8080 {
-			# IMOB is cookieless and shares the origin with the arena's session.
+			# IMOB is cookieless and shares the origin with GoGon's session.
 			header_up -Cookie
 			header_down -Set-Cookie
 		}
 	}
 
-	redir /arena /arena/{?query} 308
-	handle_path /arena/* {
+	# GoGon's site: /gogon/arena, /gogon/chests and /gogon/guide.
+	redir /gogon /gogon/{?query} 308
+	handle_path /gogon/* {
 		encode zstd gzip
 		reverse_proxy gogon-arena:8080 {
-			# GoGon's arena site gets its own cookie only.
+			# GoGon's site gets its own cookie only.
 			header_up Cookie "gg_arena={http.request.cookie.gg_arena}"
 		}
 	}
+	# The arena's address before the site existed.
+	@old_arena path /arena /arena/*
+	redir @old_arena /gogon/arena{?query} 308
 
 	# Nothing else is published on this address.
 	handle {

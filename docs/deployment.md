@@ -240,17 +240,21 @@ linking the source repository, the Terms of Use, the Privacy Policy and the lice
 license's network-use source offer for Discord users, so keep the repository public and current with
 what the VPS runs.
 
-### Arena site and `/arena-register`, `/arena-recovery`, `/arena-delete`
+### GoGon site and `/gogon-register`, `/gogon-recovery`, `/gogon-delete`
 
-The public arena site is the `arena` service in `compose.public.yaml`. It publishes no port: the
-public gateway (below) serves it at `/arena/` over the shared `imob_proxy` network, and it receives only the
+The public site (`arena`, `chests` and `guide` pages, one login) is the `arena` service in `compose.public.yaml`. It publishes no port: the
+public gateway (below) serves it at `/gogon/` over the shared `imob_proxy` network, and it receives only the
 MySQL account and its own settings. Add to `.env`:
 
 ```dotenv
 COMPOSE_FILE=compose.yaml:compose.public.yaml
-GG_ARENA_URL=https://<public address>/arena/         # with the final slash
+GG_SITE_URL=https://<public address>/gogon/          # with the final slash
 GG_ARENA_MASTER_DISCORD_ID=<your Discord user ID>    # this account sees everyone's history
 ```
+
+If `.env` still has `GG_ARENA_URL`, replace that line: it is now `GG_SITE_URL`, and its path is `/gogon/`. After a
+change to `gateway/`, rebuild the entrance with `cd gateway && docker compose up -d --build caddy`; the sites are
+down for some seconds. Accounts are kept, and everyone signs in once more because the address changed.
 
 Then start GoGon (it applies the migrations) and queue the items for a new Guide read:
 
@@ -273,8 +277,8 @@ docker compose exec mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_US
 
 ### Public gateway
 
-`gateway/` is the VPS's HTTPS entrance: Caddy on ports 80 and 443 routes `/imob/` and `/arena/`, answers
-404 to everything else, and certbot renews the certificate for the public IP. It is its own Compose
+`gateway/` is the VPS's HTTPS entrance: Caddy on ports 80 and 443 routes `/imob/` and `/gogon/`, sends
+old `/arena/` links to `/gogon/arena`, answers 404 to everything else, and certbot renews the certificate for the public IP. It is its own Compose
 project, so updating GoGon or IMOB does not restart it. IMOB stays in its own project and must run with its
 `compose.public.yaml`.
 
@@ -297,7 +301,7 @@ docker compose --project-directory ~/cookbook/cookbook-deployment stop caddy cer
 docker compose up -d
 docker compose ps                                   # caddy turns healthy within about a minute
 curl -fsS https://<public address>/imob/api/health
-curl -fsS https://<public address>/arena/api/health
+curl -fsS https://<public address>/gogon/api/health
 ```
 
 To go back: `docker compose down`, then

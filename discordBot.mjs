@@ -13,7 +13,7 @@ import { guideCommand, handleGuideAutocomplete, handleGuideCommand, handleGuideC
 // /about offers the AGPL Corresponding Source, the Terms of Use and the Privacy Policy.
 import { aboutCommand, handleAboutCommand } from './discord_modules/about.js';
 
-// /arena-register, /arena-recovery and /arena-delete manage accounts of the arena site (arena/server.mjs).
+// /gogon-register, /gogon-recovery and /gogon-delete manage accounts of the GoGon site (arena/server.mjs).
 import { arenaCommands, handleArenaCommand, handleArenaModal } from './discord_modules/arena.js';
 
 import { chestsCommand, handleChestsAutocomplete, handleChestsCommand } from './discord_modules/chests.js';
@@ -140,7 +140,7 @@ export async function setupDiscord(token, appId, guildId) {
                 await handleAboutCommand(interaction);
             } else if (commandName === 'chests') {
                 await handleChestsCommand(interaction);
-            } else if (commandName.startsWith('arena-')) {
+            } else if (commandName.startsWith('gogon-')) {
                 await handleArenaCommand(interaction);
             }
         } catch (error) {

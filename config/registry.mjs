@@ -218,9 +218,9 @@ export const CONFIG_DEFINITIONS = Object.freeze([
     def('GG_CONTROL_ENCRYPTION_KEY_PREVIOUS', { label: 'Previous encryption key', section: 'control', type: 'secret', sensitivity: 'secret',
         reloadMode: 'bootstrap', validator: 'base64-32-bytes', owners: ['control-plane'], description: 'Only during key rotation (scripts/control-plane/rotate-key.mjs).' }),
 
-    // --- Arena site (its own container; specs/tasks/2026-12-arena.md) ---
-    def('GG_ARENA_URL', { label: 'Arena site URL', section: 'arena', type: 'string', sensitivity: 'public',
-        reloadMode: 'bootstrap', validator: 'site-url', owners: ['arena', 'discord'], description: 'Public address with its path and a final slash, such as https://203.0.113.7/arena/. The arena site does not start without it.' }),
+    // --- GoGon site (its own container; specs/tasks/2026-12-gogon-site.md) ---
+    def('GG_SITE_URL', { label: 'GoGon site URL', section: 'arena', type: 'string', sensitivity: 'public',
+        reloadMode: 'bootstrap', validator: 'site-url', owners: ['arena', 'discord'], description: 'Public address with its path and a final slash, such as https://203.0.113.7/gogon/. The site does not start without it.' }),
     def('GG_ARENA_MASTER_DISCORD_ID', { label: 'Arena master user', section: 'arena', type: 'string', sensitivity: 'private',
         reloadMode: 'bootstrap', validator: 'optional-snowflake', owners: ['arena'], description: 'Discord user ID whose arena account can see every account.' }),
 ]);
@@ -229,7 +229,7 @@ export const CONFIG_BY_KEY = new Map(CONFIG_DEFINITIONS.map(d => [d.key, d]));
 
 export const SECTIONS = Object.freeze({
     account: 'Game account', session: 'Game session', catalog: 'Guide catalog', discord: 'Discord bot', webhooks: 'Webhooks',
-    notifications: 'Notifications', gear: 'Gear swap', debug: 'Logging and debugging', storage: 'Storage', control: 'Control plane', arena: 'Arena site',
+    notifications: 'Notifications', gear: 'Gear swap', debug: 'Logging and debugging', storage: 'Storage', control: 'Control plane', arena: 'GoGon site',
 });
 
 export const RELOAD_MODES = Object.freeze(['hot', 'subsystem-rebind', 'controlled-session-switch', 'bootstrap']);

@@ -10,6 +10,7 @@
 </head>
 <body>
   <header class="app-header">
+    <nav class="site-nav" aria-label="GoGon"><a href="arena" aria-current="page">Arena</a><a href="chests">Chests</a><a href="guide">Guide</a></nav>
     <div class="header-inner">
       <div>
         <h1>Fallen Sword Arena Optimizer <span class="version-tag">v11</span></h1>
@@ -23,10 +24,10 @@
       </div>
     </div>
     <nav class="arena-switch" aria-label="Arena type">
-      <a href="index.html" class="only-none" aria-current="page"><strong>No Moves arena</strong> Basic Attack every turn</a>
-      <a href="index.html" class="only-moves"><strong>No Moves arena</strong> Basic Attack every turn</a>
-      <a href="index.html?arena=moves" class="only-none"><strong>With Moves arena</strong> One skill per turn</a>
-      <a href="index.html?arena=moves" class="only-moves" aria-current="page"><strong>With Moves arena</strong> One skill per turn</a>
+      <a href="arena" class="only-none" aria-current="page"><strong>No Moves arena</strong> Basic Attack every turn</a>
+      <a href="arena" class="only-moves"><strong>No Moves arena</strong> Basic Attack every turn</a>
+      <a href="arena?arena=moves" class="only-none"><strong>With Moves arena</strong> One skill per turn</a>
+      <a href="arena?arena=moves" class="only-moves" aria-current="page"><strong>With Moves arena</strong> One skill per turn</a>
     </nav>
     <nav class="tab-nav" role="tablist">
       <button class="tab-button active" data-tab="optimizerTab" role="tab" aria-selected="true">Setup Optimizer</button>
