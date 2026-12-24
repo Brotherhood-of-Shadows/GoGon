@@ -463,7 +463,7 @@ export async function getRealmById(id) {
 
 /**
  * Keeps one found chest in chest_spawns; saving the same chest again changes nothing.
- * @param {{ foundAt: number, chest: string, realm: string, x: number, y: number }} spawn - foundAt in Unix seconds.
+ * @param {{ foundAt: number, chest: string, realm: string, x: number, y: number }} spawn - foundAt in Unix seconds; x and y are -1 when unknown.
  */
 export async function saveChestSpawn({ foundAt, chest, realm, x, y }) {
     await (await db()).query(

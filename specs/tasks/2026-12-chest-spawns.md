@@ -12,5 +12,6 @@ Owner request, 2026-12-24: the Guide does not say where chests spawn, so learn i
 - AC-3: a chest seen both in Discord and in the game is stored once.
 - AC-4: the player who found the chest is not stored.
 - AC-5: `/chests name:` suggests recorded chests and lists the realms, with their coordinates, where that chest was found most.
+- AC-6: alerts before September 2025 name the realm but no coordinates; they count for the realm only.
 
 Not included: a dashboard page that shows the spawns.

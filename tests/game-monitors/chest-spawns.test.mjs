@@ -16,7 +16,7 @@ after(() => db.closeDatabase());
 const CHANNEL = '100000000000000001';
 const rows = async () => (await db.getConnection()).query('SELECT * FROM chest_spawns ORDER BY found_at');
 const message = (id, embed, createdTimestamp) => ({ id: String(id), content: '', embeds: embed ? [embed] : [], attachments: new Map(), createdTimestamp });
-const oldAlert = (id, posted) => message(id, { title: 'New Chest', description: `10:00 01/Mar/2025\nOld Chest\nSomeone\nat Dark Cave (${id}, 4)` }, posted);
+const oldAlert = (id, posted) => message(id, { title: 'New Chest', description: `10:00 01/Mar/2025\nOld Chest\nSomeone\nDark Cave ${id}` }, posted);
 function clientWith(messages) { // newest first, like Discord
     const calls = [];
     return { calls, channels: { fetch: async () => ({ messages: { fetch: async ({ limit, before }) => {
@@ -47,10 +47,21 @@ test('the hour repeated in October is read from the post time', () => {
     assert.equal(at(second - 3600_000 + 5000).foundAt, second / 1000 - 3600);
 });
 
+test("the owner's real alerts from 2023 and 2026 are read", () => {
+    const read = (title, description, posted) => parseChestMessage(message(1, { title, description }, posted));
+    assert.deepEqual(read('New Chest', '03:50 04/Dec/2023\nBlack Iron Chest\nAdda10\nMephitic Marsh (Gas Bog)', Date.UTC(2023, 11, 4, 3, 59)),
+        { foundAt: Date.UTC(2023, 11, 4, 3, 50) / 1000, chest: 'Black Iron Chest', realm: 'Mephitic Marsh (Gas Bog)', x: -1, y: -1 });
+    assert.deepEqual(read('Chest Found!', ':chest: **Mystic Loyalty Crate**\n:calendar_spiral: 22/11/2026, 17:53:04\n:person_running: Found by: **kakaaaaa**\n'
+        + ':map: at **KIRMOOR HILLS (RIDGE)** (4, 12)\n:gift: Contains: Nothing of value', Date.UTC(2026, 10, 22, 17, 54)),
+        { foundAt: Date.UTC(2026, 10, 22, 17, 53, 4) / 1000, chest: 'Mystic Loyalty Crate', realm: 'KIRMOOR HILLS (RIDGE)', x: 4, y: 12 });
+    assert.deepEqual(read('New Chest', 'unreadable\nIron Chest\nSomeone\nDark Cave', 5000), { foundAt: 5, chest: 'Iron Chest', realm: 'Dark Cave', x: -1, y: -1 });
+    assert.equal(read('New Chest', '03:50 04/Dec/2023\nIron Chest\nSomeone', 5000), null, 'no realm');
+});
+
 test('AC-2: the import pages through old alerts, resumes after a failure and runs once', async t => {
     for (const k of ['log', 'warn']) t.mock.method(console, k, () => {});
     await (await db.getConnection()).query('DELETE FROM chest_spawns');
-    const messages = Array.from({ length: 150 }, (_, i) => oldAlert(1000 - i, Date.UTC(2025, 2, 1) - i * 60_000));
+    const messages = Array.from({ length: 150 }, (_, i) => oldAlert(1000 - i, Date.UTC(2025, 2, 1, 10, 9)));
     messages[120] = { ...message(880), content: 'nice chest!' };
     const broken = clientWith(messages);
     const { fetch } = (await broken.channels.fetch()).messages;
@@ -75,7 +86,7 @@ test('AC-5: /chests suggests names and ranks realms by finds, with their best co
     const { handleChestsAutocomplete, handleChestsCommand } = await import('../../discord_modules/chests.js');
     await (await db.getConnection()).query('DELETE FROM chest_spawns');
     const finds = [['Gold Chest', 'Spread', 1, 1], ['Gold Chest', 'Spread', 2, 2], ['Gold Chest', 'Spread', 3, 3],
-        ['Gold Chest', 'Cave', 5, 6], ['Gold Chest', 'Cave', 5, 6], ['Iron Chest', 'Other', 9, 9]];
+        ['Gold Chest', 'Cave', 5, 6], ['Gold Chest', 'Cave', 5, 6], ['Gold Chest', 'CAVE', -1, -1], ['Gold Chest', 'Spread', -1, -1], ['Gold Chest', 'Old Marsh', -1, -1], ['Iron Chest', 'Other', 9, 9]];
     for (const [i, [chest, realm, x, y]] of finds.entries()) await db.saveChestSpawn({ foundAt: 1_700_000_000 + i, chest, realm, x, y });
 
     let choices;
@@ -88,7 +99,7 @@ test('AC-5: /chests suggests names and ranks realms by finds, with their best co
         return reply;
     };
     const { embeds: [embed] } = await ask('gold chest');
-    assert.equal(embed.description, '**1. Spread**: 3 found\n(1, 1) ×1 · (2, 2) ×1 · (3, 3) ×1\n**2. Cave**: 2 found\n(5, 6) ×2');
-    assert.equal(embed.footer.text, '5 found in 2 realms');
+    assert.equal(embed.description, '**1. Spread**: 4 found\n(1, 1) ×1 · (2, 2) ×1 · (3, 3) ×1\n**2. Cave**: 3 found\n(5, 6) ×2\n**3. Old Marsh**: 1 found\nCoordinates not recorded');
+    assert.equal(embed.footer.text, '8 found in 3 realms');
     assert.match(await ask('nope'), /No chest with that name/);
 });

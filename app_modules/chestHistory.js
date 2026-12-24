@@ -4,37 +4,37 @@ import { formatGameTime } from './core.js';
 import { getObject, getRealmById, saveChestSpawn, setObject } from '../_gg_data/handler/gg_database.js';
 
 const STATE_KEY = 'chest_history_import';
-const PLACE = /^(?:(?:found|at|in)\s+)*(.+?)\s*[([]\s*(\d+)\s*,\s*(\d+)\s*[)\]]/i;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** Unix seconds of a formatGameTime() text. The hour repeated in October is read as the latest one before the post. */
 function gameTimeToSeconds(text, postedAt) {
-    const [, day, month, year, h, m, s] = text.match(/^(\d\d)\/(\d\d)\/(\d{4}),? (\d\d):(\d\d):(\d\d)$/) ?? [];
+    const [, day, month, year, h, m, s] = text.match(/^(\d\d)\/(\d\d)\/(\d{4}), (\d\d):(\d\d):(\d\d)$/) ?? [];
     if (!day) return null;
     const utc = Date.UTC(year, month - 1, day, h, m, s) / 1000;
     return [utc, utc - 3600].find(t => formatGameTime(t) === text && t * 1000 <= postedAt + 60_000) ?? null;
 }
 
 /**
- * Reads one chest alert, in the current format or the one used until September 2025.
+ * Reads one chest alert: "Chest Found!" (current) or "New Chest" (until September 2025, without coordinates).
  * @param {{ embeds: Array<{ title?: string, description?: string }>, createdTimestamp: number }} message
  * @returns {{ foundAt: number, chest: string, realm: string, x: number, y: number }|null} Null when it is not a chest alert.
  */
 export function parseChestMessage({ embeds, createdTimestamp }) {
     const embed = embeds.find(e => /^(Chest Found!|New Chest)$/.test(e.title ?? ''));
     const lines = (embed?.description ?? '').split('\n').map(line => line.trim()).filter(Boolean);
-    let foundAt, chest, place;
+    let time, chest, realm, x = -1, y = -1;
     if (embed?.title === 'Chest Found!') {
-        const after = marker => lines.find(line => line.includes(marker))?.split(marker)[1].replaceAll('**', '').trim() ?? '';
         chest = lines[0]?.match(/\*\*(.+)\*\*/)?.[1];
-        foundAt = gameTimeToSeconds(lines[1]?.match(/\d\d\/\d\d\/\d{4}.*$/)?.[0] ?? '', createdTimestamp);
-        place = (after(':map:') || after('🗺️')).match(PLACE);
+        time = lines[1]?.match(/\d\d\/\d\d\/\d{4}.*$/)?.[0];
+        [, realm, x, y] = lines[3]?.match(/\bat \*\*(.+)\*\* \((\d+), (\d+)\)$/) ?? [];
     } else if (lines.length === 4) {
-        // The old alert was posted within a minute of the find, so the post time stands in for its page text.
-        foundAt = Math.floor(createdTimestamp / 1000);
-        chest = lines[1];
-        place = lines[3].match(PLACE);
+        const [, clock, day, month, year] = lines[0].match(/^(\d\d:\d\d) (\d\d)\/(\w{3})\/(\d{4})$/) ?? [];
+        time = `${day}/${String(MONTHS.indexOf(month) + 1).padStart(2, '0')}/${year}, ${clock}:00`;
+        [, chest, , realm] = lines;
     }
-    return foundAt && chest && place ? { foundAt, chest, realm: place[1], x: +place[2], y: +place[3] } : null;
+    // The time only tells finds apart, so an unreadable one falls back to the post time.
+    const foundAt = gameTimeToSeconds(time ?? '', createdTimestamp) ?? Math.floor(createdTimestamp / 1000);
+    return chest && realm ? { foundAt, chest, realm, x: +x, y: +y } : null;
 }
 
 /**

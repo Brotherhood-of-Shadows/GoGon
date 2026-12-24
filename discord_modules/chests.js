@@ -35,10 +35,11 @@ export async function handleChestsCommand(interaction) {
         'SELECT realm_name, x, y, COUNT(*) AS times FROM chest_spawns WHERE chest_name = ? GROUP BY realm_name, x, y ORDER BY times DESC, realm_name, x, y', [chest]);
     const realms = new Map();
     for (const { realm_name: name, x, y, times } of spots) {
-        const realm = realms.get(name) ?? { name, times: 0, spots: [] };
+        const key = name.toLowerCase(); // old and new alerts may write a realm in different case
+        const realm = realms.get(key) ?? { name, times: 0, spots: [] };
         realm.times += Number(times);
-        realm.spots.push(`(${x}, ${y}) ×${times}`);
-        realms.set(name, realm);
+        if (x >= 0) realm.spots.push(`(${x}, ${y}) ×${times}`); // -1: an old alert without coordinates
+        realms.set(key, realm);
     }
     const ranked = [...realms.values()].sort((a, b) => b.times - a.times);
     const total = ranked.reduce((sum, realm) => sum + realm.times, 0);
@@ -47,7 +48,7 @@ export async function handleChestsCommand(interaction) {
         title: escapeMarkdown(chest),
         color: 15466240,
         description: ranked.slice(0, MAX_REALMS).map((realm, i) =>
-            `**${i + 1}. ${escapeMarkdown(realm.name)}**: ${realm.times} found\n${realm.spots.slice(0, MAX_SPOTS).join(' · ')}${more(realm.spots.length, MAX_SPOTS)}`).join('\n'),
+            `**${i + 1}. ${escapeMarkdown(realm.name)}**: ${realm.times} found\n${realm.spots.slice(0, MAX_SPOTS).join(' · ') || 'Coordinates not recorded'}${more(realm.spots.length, MAX_SPOTS)}`).join('\n'),
         footer: { text: `${total} found in ${ranked.length} realm${ranked.length === 1 ? '' : 's'}${ranked.length > MAX_REALMS ? `; top ${MAX_REALMS} shown` : ''}` },
     }] });
 }
