@@ -82,24 +82,45 @@ test('messages blanked by Discord stop the import instead of finishing it', asyn
     await assert.rejects(importChestHistory(clientWith([message(5)]), '100000000000000003'), /Message Content Intent/);
 });
 
-test('AC-5: /chests suggests names and ranks realms by finds, with their best coordinates', async () => {
+test('AC-5, AC-7: /chests lists the realms of a chest with their level, and the chests of a realm', async () => {
     const { handleChestsAutocomplete, handleChestsCommand } = await import('../../discord_modules/chests.js');
-    await (await db.getConnection()).query('DELETE FROM chest_spawns');
-    const finds = [['Gold Chest', 'Spread', 1, 1], ['Gold Chest', 'Spread', 2, 2], ['Gold Chest', 'Spread', 3, 3],
-        ['Gold Chest', 'Cave', 5, 6], ['Gold Chest', 'Cave', 5, 6], ['Gold Chest', 'CAVE', -1, -1], ['Gold Chest', 'Spread', -1, -1], ['Gold Chest', 'Old Marsh', -1, -1], ['Iron Chest', 'Other', 9, 9]];
+    const client = await db.getConnection();
+    await client.query('DELETE FROM chest_spawns');
+    await client.query("INSERT INTO realms (id, name, min_level) VALUES (501, 'SPREAD', 300), (502, 'CAVE', 40)");
+    const finds = [['Gold Chest', 'SPREAD', 1, 1], ['Gold Chest', 'SPREAD', 2, 2], ['Gold Chest', 'SPREAD', 3, 3], ['Gold Chest', 'SPREAD', 4, 4],
+        ['Gold Chest', 'CAVE', 5, 6], ['Gold Chest', 'CAVE', 5, 6], ['Gold Chest', 'Cave', -1, -1], ['Gold Chest', 'Old Marsh', -1, -1], ['Iron Chest', 'CAVE', 9, 9]];
     for (const [i, [chest, realm, x, y]] of finds.entries()) await db.saveChestSpawn({ foundAt: 1_700_000_000 + i, chest, realm, x, y });
 
-    let choices;
-    await handleChestsAutocomplete({ options: { getFocused: () => 'CHEST' }, respond: async list => { choices = list.map(c => c.value); } });
-    assert.deepEqual(choices, ['Gold Chest', 'Iron Chest']);
-
-    const ask = async name => {
-        let reply;
-        await handleChestsCommand({ options: { getString: () => name }, deferReply: async () => {}, editReply: async body => { reply = body; } });
-        return reply;
+    const suggest = async (name, value) => {
+        let choices;
+        await handleChestsAutocomplete({ options: { getFocused: () => ({ name, value }) }, respond: async list => { choices = list.map(c => c.value); } });
+        return choices;
     };
-    const { embeds: [embed] } = await ask('gold chest');
-    assert.equal(embed.description, '**1. Spread**: 4 found\n(1, 1) ×1 · (2, 2) ×1 · (3, 3) ×1\n**2. Cave**: 3 found\n(5, 6) ×2\n**3. Old Marsh**: 1 found\nCoordinates not recorded');
-    assert.equal(embed.footer.text, '8 found in 3 realms');
-    assert.match(await ask('nope'), /No chest with that name/);
+    assert.deepEqual(await suggest('name', 'CHEST'), ['Gold Chest', 'Iron Chest']);
+    assert.deepEqual(await suggest('realm', 'cav'), ['CAVE'], 'one suggestion for both spellings');
+
+    const ask = async options => {
+        let reply;
+        await handleChestsCommand({ options: { getString: name => options[name] ?? null }, deferReply: async () => {}, editReply: async body => { reply = body; } });
+        return reply.embeds?.[0] ?? reply;
+    };
+    const byChest = await ask({ name: 'gold chest' });
+    assert.equal(byChest.title, 'Gold Chest');
+    assert.equal(byChest.description, 'Realm levels **40–300**\n\n**1.** SPREAD • Level 300 • 4 found • (1, 1) (2, 2) (3, 3) +1\n'
+        + '**2.** CAVE • Level 40 • 3 found • (5, 6) ×2\n**3.** Old Marsh • Level ? • 1 found');
+    assert.equal(byChest.footer.text, '8 found, 3 realms');
+
+    const byRealm = await ask({ realm: 'cave' });
+    assert.equal(byRealm.title, 'CAVE • Level 40');
+    assert.equal(byRealm.description, '**1.** Gold Chest • 3 found • (5, 6) ×2\n**2.** Iron Chest • 1 found • (9, 9)');
+    assert.equal(byRealm.footer.text, '4 found, 2 kinds of chest');
+
+    assert.equal((await ask({ name: 'gold chest', realm: 'cave' })).footer.text, '3 found, 1 realm');
+    assert.match(await ask({ name: 'nope' }), /Nothing recorded/);
+    assert.match(await ask({}), /Choose a chest name/);
+
+    for (let i = 0; i < 40; i++) await db.saveChestSpawn({ foundAt: i, chest: 'Long Chest', realm: `${i} ${'R'.repeat(185)}`, x: 1, y: 1 });
+    const long = await ask({ name: 'long chest' });
+    assert.ok(long.description.length <= 4096);
+    assert.match(long.footer.text, /^40 found, 40 realms; top \d+ shown$/);
 });

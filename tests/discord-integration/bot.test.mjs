@@ -111,7 +111,7 @@ test('AC-DISC-001: registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /guide a
         gvgcooldown: [],
         guide: [...['item', 'creature', 'realm', 'master-realm', 'relic', 'quest', 'shop'].map(name => [name, undefined]), ['browse', undefined]],
         about: [],
-        chests: [['name', true]],
+        chests: [['name', false], ['realm', false]],
         'arena-register': [], 'arena-recovery': [], 'arena-delete': [],
     });
     const guide = body.find(c => c.name === 'guide');

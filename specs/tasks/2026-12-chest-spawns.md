@@ -13,5 +13,6 @@ Owner request, 2026-12-24: the Guide does not say where chests spawn, so learn i
 - AC-4: the player who found the chest is not stored.
 - AC-5: `/chests name:` suggests recorded chests and lists the realms, with their coordinates, where that chest was found most.
 - AC-6: alerts before September 2025 name the realm but no coordinates; they count for the realm only.
+- AC-7: `/chests` shows each realm's level and the level range of a chest's finds; `/chests realm:` lists the chests found in a realm.
 
 Not included: a dashboard page that shows the spawns.
