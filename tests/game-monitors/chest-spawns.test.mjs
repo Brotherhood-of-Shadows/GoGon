@@ -1,0 +1,94 @@
+// tests/game-monitors/chest-spawns.test.mjs - specs/tasks/2026-12-chest-spawns.md
+import { test, mock, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { configureTestWebhooks, storedAlerts } from '../helpers/outbox-alerts.mjs';
+
+let archive;
+mock.module(new URL('../../utils.js', import.meta.url).href, {
+    namedExports: { secureFetch: async () => ({ ok: true, json: async () => archive }) },
+});
+configureTestWebhooks();
+const db = await import('../../_gg_data/handler/gg_database.js');
+const { checkForCratesFound } = await import('../../app_modules/Crates.js');
+const { importChestHistory, parseChestMessage } = await import('../../app_modules/chestHistory.js');
+after(() => db.closeDatabase());
+
+const CHANNEL = '100000000000000001';
+const rows = async () => (await db.getConnection()).query('SELECT * FROM chest_spawns ORDER BY found_at');
+const message = (id, embed, createdTimestamp) => ({ id: String(id), content: '', embeds: embed ? [embed] : [], attachments: new Map(), createdTimestamp });
+const oldAlert = (id, posted) => message(id, { title: 'New Chest', description: `10:00 01/Mar/2025\nOld Chest\nSomeone\nat Dark Cave (${id}, 4)` }, posted);
+function clientWith(messages) { // newest first, like Discord
+    const calls = [];
+    return { calls, channels: { fetch: async () => ({ messages: { fetch: async ({ limit, before }) => {
+        calls.push(before);
+        const from = before ? messages.findIndex(m => m.id === before) + 1 : 0;
+        return new Map(messages.slice(from, from + limit).map(m => [m.id, m]));
+    } } }) } };
+}
+
+test('AC-1, AC-3, AC-4: a live chest is stored, and its own Discord alert adds no second row', async t => {
+    for (const k of ['log', 'warn']) t.mock.method(console, k, () => {});
+    const found = Date.UTC(2026, 6, 1, 12, 0, 5) / 1000; // British Summer Time
+    archive = { s: true, t: `0.5 ${found + 30}`, r: [{ id: 1, name: 'Gold Chest', time: 30, items: [], player: { name: 'Finder' }, realm: { realm: 77, x: 3, y: 0 } }] };
+    await checkForCratesFound();
+    const expected = [{ found_at: '2026-07-01T12:00:05.000Z', chest_name: 'Gold Chest', realm_name: 'Realm #77', x: 3, y: 0 }];
+    assert.deepEqual((await rows()).map(r => ({ ...r })), expected);
+
+    const [{ payload }] = await storedAlerts(db);
+    await importChestHistory(clientWith([message(9, payload.embeds[0], (found + 40) * 1000)]), CHANNEL);
+    assert.deepEqual((await rows()).map(r => ({ ...r })), expected);
+});
+
+test('the hour repeated in October is read from the post time', () => {
+    const at = posted => parseChestMessage(message(1, { title: 'Chest Found!', description:
+        '<:chest:1> **Chest**\n:calendar_spiral: 25/10/2026, 01:30:00\n:person_running: Found by: **A**\n:map: at **Realm (Upper)** (1, 2)' }, posted));
+    const second = Date.UTC(2026, 9, 25, 1, 30);
+    assert.deepEqual(at(second + 5000), { foundAt: second / 1000, chest: 'Chest', realm: 'Realm (Upper)', x: 1, y: 2 });
+    assert.equal(at(second - 3600_000 + 5000).foundAt, second / 1000 - 3600);
+});
+
+test('AC-2: the import pages through old alerts, resumes after a failure and runs once', async t => {
+    for (const k of ['log', 'warn']) t.mock.method(console, k, () => {});
+    await (await db.getConnection()).query('DELETE FROM chest_spawns');
+    const messages = Array.from({ length: 150 }, (_, i) => oldAlert(1000 - i, Date.UTC(2025, 2, 1) - i * 60_000));
+    messages[120] = { ...message(880), content: 'nice chest!' };
+    const broken = clientWith(messages);
+    const { fetch } = (await broken.channels.fetch()).messages;
+    broken.channels.fetch = async () => ({ messages: { fetch: async o => { if (o.before) throw new Error('offline'); return fetch(o); } } });
+    const other = '100000000000000002';
+    await assert.rejects(importChestHistory(broken, other), /offline/);
+    assert.equal((await rows()).length, 100);
+
+    const client = clientWith(messages);
+    await importChestHistory(client, other);
+    await importChestHistory(client, other);
+    assert.deepEqual(client.calls, ['901']);
+    assert.equal((await rows()).length, 149);
+});
+
+test('messages blanked by Discord stop the import instead of finishing it', async t => {
+    t.mock.method(console, 'log', () => {});
+    await assert.rejects(importChestHistory(clientWith([message(5)]), '100000000000000003'), /Message Content Intent/);
+});
+
+test('AC-5: /chests suggests names and ranks realms by finds, with their best coordinates', async () => {
+    const { handleChestsAutocomplete, handleChestsCommand } = await import('../../discord_modules/chests.js');
+    await (await db.getConnection()).query('DELETE FROM chest_spawns');
+    const finds = [['Gold Chest', 'Spread', 1, 1], ['Gold Chest', 'Spread', 2, 2], ['Gold Chest', 'Spread', 3, 3],
+        ['Gold Chest', 'Cave', 5, 6], ['Gold Chest', 'Cave', 5, 6], ['Iron Chest', 'Other', 9, 9]];
+    for (const [i, [chest, realm, x, y]] of finds.entries()) await db.saveChestSpawn({ foundAt: 1_700_000_000 + i, chest, realm, x, y });
+
+    let choices;
+    await handleChestsAutocomplete({ options: { getFocused: () => 'CHEST' }, respond: async list => { choices = list.map(c => c.value); } });
+    assert.deepEqual(choices, ['Gold Chest', 'Iron Chest']);
+
+    const ask = async name => {
+        let reply;
+        await handleChestsCommand({ options: { getString: () => name }, deferReply: async () => {}, editReply: async body => { reply = body; } });
+        return reply;
+    };
+    const { embeds: [embed] } = await ask('gold chest');
+    assert.equal(embed.description, '**1. Spread**: 3 found\n(1, 1) ×1 · (2, 2) ×1 · (3, 3) ×1\n**2. Cave**: 2 found\n(5, 6) ×2');
+    assert.equal(embed.footer.text, '5 found in 2 realms');
+    assert.match(await ask('nope'), /No chest with that name/);
+});

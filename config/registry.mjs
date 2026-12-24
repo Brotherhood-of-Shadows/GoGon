@@ -135,6 +135,9 @@ export const CONFIG_DEFINITIONS = Object.freeze([
     def('GG_DISCORD_GUILD_ID', { label: 'Discord server ID', section: 'discord', type: 'string', sensitivity: 'private',
         reloadMode: 'subsystem-rebind', subsystem: 'discord', validator: 'snowflake', owners: ['discordBot'],
         aliases: ['GG_DISCORD_GUILD_ID', 'DISCORD_GUILD_ID'], description: 'Server where slash commands are registered.' }),
+    def('GG_CRATES_CHANNEL_ID', { label: 'Chest channel ID', section: 'discord', type: 'string', sensitivity: 'private',
+        reloadMode: 'subsystem-rebind', subsystem: 'discord', validator: 'optional-snowflake', default: '1142943615908319362', owners: ['chestHistory'],
+        description: 'Channel whose past chest alerts are read once into the chest spawn history. A new channel is read when saved.' }),
 
     // --- Webhooks (secret: the URL is the credential) ---
     webhook('GG_RELIC_WEBHOOK', 'Relics', ['Relics']),

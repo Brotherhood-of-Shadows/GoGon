@@ -21,7 +21,8 @@ Law 13.709/2018, "LGPD"). Use of the service is also governed by our [Terms of U
 
 We do not process sensitive personal data on purpose, do not sell or rent personal data, do not use
 it for advertising or profiling, and do not read Discord message content outside GoGon's own
-commands. The bot uses no tracking cookies; the operator dashboard and the arena site use a session cookie
+commands, except the chest channel: its history is read once to collect which chest was found where
+and when. Only that is stored, never who found it or any other message. The bot uses no tracking cookies; the operator dashboard and the arena site use a session cookie
 only for signed-in users.
 
 ## 2. Retention
@@ -32,6 +33,7 @@ only for signed-in users.
 | Arena account, setups and results | Until you delete the account with `/arena-delete`, which erases all of it at once. Sign-ins expire after 14 days |
 | Notifications waiting to be sent to Discord | Until sent, then deleted 7 days after delivery; failed notifications stay until an administrator retries or discards them |
 | Lists of already-posted game events | Event identifiers only, the most recent 100 to 500 per notification type |
+| Chests found in the game: chest name, realm, coordinates and time, without the player | Kept indefinitely; not personal data |
 | Messages GoGon has posted in Discord | Kept by Discord until deleted by the server's moderators or by us |
 | Application logs | Rotated automatically (at most three files of 10 MB each). Logs record operational events and errors, not the content of game pages or Discord messages |
 | Game-account credentials | Until an administrator removes the account profile; stored encrypted (AES-256-GCM) |

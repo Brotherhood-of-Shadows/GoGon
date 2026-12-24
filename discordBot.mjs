@@ -16,6 +16,9 @@ import { aboutCommand, handleAboutCommand } from './discord_modules/about.js';
 // /arena-register, /arena-recovery and /arena-delete manage accounts of the arena site (arena/server.mjs).
 import { arenaCommands, handleArenaCommand, handleArenaModal } from './discord_modules/arena.js';
 
+import { chestsCommand, handleChestsAutocomplete, handleChestsCommand } from './discord_modules/chests.js';
+import { importChestHistory } from './app_modules/chestHistory.js';
+import { getSetting } from './config/runtime.mjs';
 import { handleGvgCooldownInteraction } from './discord_modules/gvg.js';
 import { handleBuffInteraction, handleBeBuffInteraction, handleCheckBuffsInteraction } from './discord_modules/buffs.js';
 
@@ -89,6 +92,7 @@ export async function setupDiscord(token, appId, guildId) {
                 gvgCmd.toJSON(),
                 guideCommand.toJSON(),
                 aboutCommand.toJSON(),
+                chestsCommand.toJSON(),
                 ...arenaCommands.map(command => command.toJSON()),
             ] }
         );
@@ -104,6 +108,8 @@ export async function setupDiscord(token, appId, guildId) {
         if (interaction.isAutocomplete?.()) {
             if (interaction.commandName === 'guide') {
                 await handleGuideAutocomplete(interaction).catch(error => console.error('[GoGon] ❌ /guide autocomplete failed:', error?.code ?? error?.name ?? 'error'));
+            } else if (interaction.commandName === 'chests') {
+                await handleChestsAutocomplete(interaction).catch(error => console.error('[GoGon] ❌ /chests autocomplete failed:', error?.code ?? error?.name ?? 'error'));
             }
             return;
         }
@@ -132,6 +138,8 @@ export async function setupDiscord(token, appId, guildId) {
                 await handleGuideCommand(interaction);
             } else if (commandName === 'about') {
                 await handleAboutCommand(interaction);
+            } else if (commandName === 'chests') {
+                await handleChestsCommand(interaction);
             } else if (commandName.startsWith('arena-')) {
                 await handleArenaCommand(interaction);
             }
@@ -148,6 +156,8 @@ export async function setupDiscord(token, appId, guildId) {
 
     client.on(Events.ClientReady, () => {
         console.log(`[GoGon] ✅ Discord bot logged in as ${client.user.tag}`);
+        importChestHistory(client, getSetting('GG_CRATES_CHANNEL_ID'))
+            .catch(error => console.error('[GoGon] ❌ Chest history import stopped; it continues at the next bot start:', error.message));
     });
 
     client.on(Events.Error, (error) => {

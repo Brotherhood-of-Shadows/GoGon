@@ -462,6 +462,16 @@ export async function getRealmById(id) {
 }
 
 /**
+ * Keeps one found chest in chest_spawns; saving the same chest again changes nothing.
+ * @param {{ foundAt: number, chest: string, realm: string, x: number, y: number }} spawn - foundAt in Unix seconds.
+ */
+export async function saveChestSpawn({ foundAt, chest, realm, x, y }) {
+    await (await db()).query(
+        'INSERT INTO chest_spawns (found_at, chest_name, realm_name, x, y) VALUES (?, ?, ?, ?, ?) AS new ON DUPLICATE KEY UPDATE realm_name = new.realm_name',
+        [new Date(foundAt * 1000).toISOString(), chest, realm, x, y]);
+}
+
+/**
  * The shared, migrated client, for modules with their own SQL (control-plane store, health probe).
  * @returns {Promise<ReturnType<typeof createMysqlClient>>}
  */

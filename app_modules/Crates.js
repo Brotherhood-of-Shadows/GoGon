@@ -7,7 +7,8 @@ import { claimAlerts, alertFor, processedContent, bindAccount } from './notify.j
 import { apiEndpoints } from '../game_modules/API.js';
 import {
     getItemById,
-    getRealmById
+    getRealmById,
+    saveChestSpawn
 } from '../_gg_data/handler/gg_database.js';
 
 // --- CONFIGURATION & STATE ---
@@ -67,6 +68,8 @@ LOG('crates', 'Checking for new crates...');
 
                 const realm = await getRealmById(crate.realm.realm);
                 const realmName = realm ? realm.name : `Realm #${crate.realm.realm}`;
+                // Before the claim: a chest that could not be saved stays unclaimed and is retried.
+                await saveChestSpawn({ foundAt: actualTimestamp, chest: crate.name, realm: realmName, x: crate.realm.x, y: crate.realm.y });
                 
                 let itemDrops = [];
                 let firstItemImage = '';

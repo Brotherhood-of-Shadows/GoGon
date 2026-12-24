@@ -100,7 +100,7 @@ domain:
     - given: Valid GG_DISCORD_TOKEN, GG_DISCORD_APP_ID, and GG_DISCORD_GUILD_ID in .env
       when: setupDiscord() is called during startup
       then: Registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /guide (including the browse subcommand group),
-        /about, /arena-register, /arena-recovery and /arena-delete with Discord REST API and binds interaction event listeners, including /guide autocomplete and guide
+        /about, /chests, /arena-register, /arena-recovery and /arena-delete with Discord REST API and binds interaction event listeners, including /guide autocomplete and guide
         components
     - given: Discord credentials missing from .env
       when: setupDiscord() is evaluated in app.mjs
@@ -268,7 +268,7 @@ acceptance_criteria:
     description: "Slash command registration and command routing"
     given: "Valid GG_DISCORD_TOKEN, GG_DISCORD_APP_ID, and GG_DISCORD_GUILD_ID in .env"
     when: "setupDiscord() is called during startup"
-    then: "Registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /guide (including the browse subcommand group), /about, /arena-register, /arena-recovery and /arena-delete with Discord REST API and binds interaction event listeners, including /guide autocomplete and guide components"
+    then: "Registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /guide (including the browse subcommand group), /about, /chests, /arena-register, /arena-recovery and /arena-delete with Discord REST API and binds interaction event listeners, including /guide autocomplete and guide components"
     error_cases:
       - given: "Discord credentials missing from .env"
         when: "setupDiscord() is evaluated in app.mjs"
