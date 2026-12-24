@@ -42,3 +42,6 @@ out/
 
 # Private correspondence: never publish or ship
 docs/private/
+
+# Images and scripts a browser saves beside the Guide test pages
+docs/guide_data/*_files/

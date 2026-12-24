@@ -6,6 +6,7 @@
 // order (master realms, realms, creatures, items, relics, quests, relations), and each part is
 // promoted separately through a previewed, confirmed plan (catalogStore.planPromotion). The legacy
 // full-replace script is never called.
+import { snapshotCrafting } from './snapshotCrafting.js';
 import crypto from 'node:crypto';
 import { CatalogError, normalizeObservation } from '../_gg_data/handler/catalogStore.js';
 import { deriveRelations, namesFrom } from '../_gg_data/handler/servingRelations.js';
@@ -110,7 +111,7 @@ export function mapSeed(data, { existingCreatureIds = new Set(), existingItemIds
         push('item', {
             id, name: text(i.name ?? i.item_name, 256), rarity: text(i.rarity, 64),
             imageUrl: text(i.imageUrl ?? i.image ?? i.image_url, 512), stats: json(i.stats ?? i.statistics),
-            enhancements: json(i.enhancements), droppedBy: json(i.dropped_by ?? i.droppedBy), setBonuses: json(i.set_bonuses ?? i.setBonuses),
+            enhancements: json(i.enhancements), crafting: snapshotCrafting(i.crafting), droppedBy: json(i.dropped_by ?? i.droppedBy), setBonuses: json(i.set_bonuses ?? i.setBonuses),
             setId: toId(i.set_id ?? i.setId), setName: text(i.set_name ?? i.setName, 256),
         });
     }

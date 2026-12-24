@@ -106,9 +106,10 @@ test('CAT-TASK-001: detail parsers read the scraper fields', () => {
     assert.equal(item.name, 'Montmarr Helm');
     assert.equal(item.rarity, 'Rare');
     assert.equal(item.imageUrl, 'https://cdn2.fallensword.com/items/17048.gif');
-    assert.deepEqual(item.stats, { type: 'Helmet', level: 1250, attack: 120, defense: 340, armor: 90, hp: 55 });
+    assert.deepEqual(item.stats, { type: 'Helmet', level: 1250, attack: 120, defense: 340, armor: 90, damage: 75, hp: 55 });
     assert.deepEqual(item.enhancements, [{ name: 'Piercing Strike', value: 30 }, { name: 'Fury Caster', value: 12 }]);
     assert.deepEqual(item.droppedBy, [{ creatureName: 'Montmarr the Dragon Golem (Dragon LE)', dropRate: 0.5 }, { creatureName: 'Unknown Wisp', dropRate: 2 }]);
+    assert.deepEqual(item.crafting, { attack: { min: 12, max: 120 }, hp: { min: 100, max: 1000 } });
     assert.equal(item.setId, 412);
     assert.equal(item.setName, 'Montmarr Set');
     assert.deepEqual(item.setBonuses, { attack: 50, defense: 60, enhancements: [{ name: 'Nightmare Visage', value: 5 }] });

@@ -105,13 +105,13 @@ const SCHEMAS = {
     },
     creature: {
         table: 'creatures',
-        columns: { id: field.id, name: field.text(256), imageUrl: field.text(512), description: field.text(8192), stats: field.json, enhancements: field.json, droppedItems: field.json },
-        json: ['stats', 'enhancements', 'droppedItems'],
+        columns: { id: field.id, name: field.text(256), imageUrl: field.text(512), description: field.text(8192), stats: field.json, enhancements: field.json, droppedItems: field.json, guideSections: field.json },
+        json: ['stats', 'enhancements', 'droppedItems', 'guideSections'],
     },
     item: {
         table: 'items',
-        columns: { id: field.id, name: field.text(256), rarity: field.text(64), imageUrl: field.text(512), stats: field.json, enhancements: field.json, droppedBy: field.json, setBonuses: field.json, setId: field.idOrNull, setName: field.text(256), details: field.json },
-        json: ['stats', 'enhancements', 'droppedBy', 'setBonuses', 'details'],
+        columns: { id: field.id, name: field.text(256), rarity: field.text(64), imageUrl: field.text(512), stats: field.json, enhancements: field.json, crafting: field.json, droppedBy: field.json, setBonuses: field.json, setId: field.idOrNull, setName: field.text(256), guideSections: field.json, details: field.json },
+        json: ['stats', 'enhancements', 'crafting', 'droppedBy', 'setBonuses', 'guideSections', 'details'],
     },
     relic: { table: 'relics', natural: true, columns: { realm_id: field.id, name: field.name, details: field.json }, json: ['details'] },
     quest: { natural: true, columns: { realm_id: field.id, name: field.name, min_level: field.intOrNull, details: field.json }, json: ['details'] },
@@ -119,8 +119,8 @@ const SCHEMAS = {
 const RELATION_FIELDS = { realm_creature: ['realm_id', 'creature_id'], creature_drop: ['creature_id', 'item_id'] };
 const PROJECTION_ORDER = ['master_realm', 'realm', 'creature', 'item', 'relic', 'quest', 'relation'];
 const EDIT_COLUMNS = {
-    item: { name: 'name', rarity: 'rarity', imageUrl: 'imageUrl', stats: 'stats', enhancements: 'enhancements', droppedBy: 'droppedBy', setBonuses: 'setBonuses', setId: 'setId', setName: 'setName', details: 'details' },
-    creature: { name: 'name', imageUrl: 'imageUrl', description: 'description', stats: 'stats', enhancements: 'enhancements', droppedItems: 'droppedItems' },
+    item: { name: 'name', rarity: 'rarity', imageUrl: 'imageUrl', stats: 'stats', enhancements: 'enhancements', crafting: 'crafting', droppedBy: 'droppedBy', setBonuses: 'setBonuses', setId: 'setId', setName: 'setName', guideSections: 'guideSections', details: 'details' },
+    creature: { name: 'name', imageUrl: 'imageUrl', description: 'description', stats: 'stats', enhancements: 'enhancements', droppedItems: 'droppedItems', guideSections: 'guideSections' },
     realm: { name: 'name', minLevel: 'min_level', masterRealmId: 'master_realm_id', shops: 'shops', stairways: 'connections', mapObjects: 'map_objects' },
     master_realm: { name: 'name', minLevel: 'min_level', imageUrl: 'imageUrl', realms: 'connected_realms' },
     relic: { name: 'name', realmId: 'realm_id', details: 'details' },

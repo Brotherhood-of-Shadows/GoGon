@@ -33,8 +33,12 @@ export const ID_TO_NAME = Object.fromEntries(
 
 export const META_NAMES = ['Extend', 'Reinforce', 'Buff Master', 'Guild Buffer'];
 export const META_IDS = [42, 126, 65, 160];
-const META_BUFF_BE_MIN_LEVEL = 200;
-const META_BUFF_DEFAULT_LEVEL = 175;
+// Master Caster raises the level of every later cast, itself included, so it goes before the meta buffs.
+// masterCaster: the level each cast in turn reaches; metaLevel: what the meta buffs then reach. fallbackLevel
+// applies when Master Caster could not be cast.
+export const MASTER_CASTER_ID = 141;
+const DEFAULT_CASTING = { masterCaster: [175], metaLevel: 180, fallbackLevel: 175 };
+const BE_CASTING = { masterCaster: [203, 208], metaLevel: 209, fallbackLevel: 200 };
 
 export const PVP_IDS = [12,9,13,14,27,28,82,37,57,58,59,44,80,77,97,86,96,119,121,123,110,114,154,136,135,170,171,172,178,183,0,1,4,5,2,7,30,29,32,33,35,47,51,52,73,70,74,118,108,89,105,111,88,106,175,180,23,25,39,66,81,72,124,112,102,103,100,159,161];
 export const ALL_IDS = [12,13,10,8,9,11,15,14,27,28,36,82,37,54,55,57,56,58,60,59,44,46,80,71,77,97,117,122,86,96,98,119,121,123,110,114,154,153,136,135,170,181,171,172,145,178,183,0,1,4,5,2,3,6,7,30,29,31,32,34,33,35,47,48,49,50,51,52,53,73,70,74,79,78,118,108,89,105,109,111,113,115,88,106,116,146,130,173,179,174,175,155,180,22,16,61,17,19,18,20,21,23,24,26,25,40,39,41,42,63,62,65,64,66,160,67,68,76,166,81,75,72,126,120,124,101,112,107,102,103,125,100,104,159,137,167,161,168,169,177];
@@ -206,7 +210,7 @@ export async function quickBuff(target, skillIds) {
 }
 
 /**
- * Ensures meta buffs (Extend, Reinforce, etc.) are active on the caster.
+ * Ensures Master Caster, then the meta buffs (Extend, Reinforce, etc.), are active on the caster.
  */
 // In discord_modules/buffs.js (replace the old version)
 
@@ -223,9 +227,23 @@ export async function ensureMetaBuffs() {
         if (name) activeLevels.set(normName(name), Number(buff.level) || 0);
     }
 
-    // 2. Determine the minimum required level for meta buffs
+    // 2. Cast Master Caster first: once normally, twice with Buff Enhancer (the second cast is stronger)
     const hasEnhancer = (activeLevels.get(normName('buff enhancer')) || 0) > 0;
-    const minLevel = hasEnhancer ? META_BUFF_BE_MIN_LEVEL : META_BUFF_DEFAULT_LEVEL;
+    const casting = hasEnhancer ? BE_CASTING : DEFAULT_CASTING;
+    const masterCasterLevel = activeLevels.get(normName('master caster')) || 0;
+    const applied = [];
+    let minLevel = casting.metaLevel;
+    for (const level of casting.masterCaster) {
+        if (masterCasterLevel >= level) continue;
+        const cast = await quickBuff(selfName, [MASTER_CASTER_ID]);
+        if (cast.success.length) {
+            applied.push(MASTER_CASTER_ID);
+        } else if (!cast.failed.length) { // "failed" means the same or a higher level is already active
+            console.warn('[GoGon] Master Caster was not cast; continuing at the normal buff level.');
+            minLevel = casting.fallbackLevel;
+            break;
+        }
+    }
 
     // 3. Find all meta buffs that are below the required minimum level
     const idsToCast = META_NAMES
@@ -236,12 +254,10 @@ export async function ensureMetaBuffs() {
     // 4. If any buffs need to be cast or refreshed, cast them all
     if (idsToCast.length > 0) {
         console.log(`[SWS] Ensuring meta buffs are at min level ${minLevel}. Casting: ${idsToCast.join(', ')}`);
-        const res = await quickBuff(selfName, idsToCast);
-        return { applied: idsToCast, selfName, minLevel, hasEnhancer, res };
+        await quickBuff(selfName, idsToCast);
+        applied.push(...idsToCast);
     }
-
-    // If we reach here, all meta buffs were already sufficient.
-    return { applied: [], selfName, minLevel, hasEnhancer };
+    return { applied, selfName, minLevel, hasEnhancer };
 }
 
 // --- Discord Interaction Handlers ---

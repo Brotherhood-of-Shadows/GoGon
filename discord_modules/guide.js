@@ -284,6 +284,7 @@ function kindBody(card, stage) {
         }
         if (card.tooltip.durability) add('Durability', `${card.tooltip.durability.current ?? '?'} / ${card.tooltip.durability.max}`, true);
         add('Item details', [...card.tooltip.typeDetails, ...card.tooltip.rows, ...card.tooltip.notes].map(md).join('\n'));
+        for (const section of card.sections ?? []) add(section.heading, md(section.text));
         relationField('droppedBy');
         relationField('setPieces');
     } else if (card.kind === 'creature') {
@@ -293,6 +294,7 @@ function kindBody(card, stage) {
         add('Enhancements', card.enhancements.map(md).join('\n'), true);
         relationField('drops');
         relationField('realms');
+        for (const section of card.sections ?? []) add(section.heading, md(section.text));
     } else if (card.kind === 'realm') {
         subtitle = card.minLevel != null ? `Level ${card.minLevel}` : null;
         if (card.masterRealm) add('Master realm', md(card.masterRealm.name), true);

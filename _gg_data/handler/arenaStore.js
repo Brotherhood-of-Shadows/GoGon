@@ -1,0 +1,170 @@
+// _gg_data/handler/arenaStore.js - specs/tasks/2026-12-arena.md
+// Accounts, sessions, setups and results of the arena site. The Discord bot writes accounts and the
+// arena container serves the rest, so every session check reads the database: a deleted account or a
+// new password takes effect at once. Every query on a setup or result is bound to its account.
+import crypto from 'node:crypto';
+import { hashPassword, randomToken, verifyPassword } from '../../control-plane/crypto.mjs';
+import { SLOTS } from '../../arena/catalog.mjs';
+
+export const SESSION_MS = 14 * 24 * 3600_000;
+export const MAX_SETUPS = 300;
+export const OUTCOMES = Object.freeze(['pending', 'win', 'loss']);
+const USERNAME = /^[a-z0-9_-]{3,32}$/;
+
+/** A safe message for the user; code is invalid | exists | taken | missing | conflict. */
+export class ArenaError extends Error {
+    constructor(code, message) { super(message); this.name = 'ArenaError'; this.code = code; }
+}
+
+const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
+const isDuplicate = error => error?.code === 'ER_DUP_ENTRY';
+const username = value => {
+    const name = String(value ?? '').trim().toLowerCase();
+    if (!USERNAME.test(name)) throw new ArenaError('invalid', 'The login must be 3-32 letters, digits, dashes or underscores.');
+    return name;
+};
+const passwordHash = value => {
+    if (typeof value !== 'string' || value.length < 12 || value.length > 128) throw new ArenaError('invalid', 'The password must be 12-128 characters.');
+    return hashPassword(value);
+};
+// Compared when the login does not exist, so both failures take the same time.
+const NO_ACCOUNT_HASH = hashPassword(randomToken());
+
+/**
+ * @param {{query: Function, transaction: Function}} db Migrated MySQL client.
+ * @param {{now?: () => number}} [options] Clock seam.
+ * @returns {object} Arena persistence API.
+ */
+export function createArenaStore(db, { now = Date.now } = {}) {
+    const iso = (t = now()) => new Date(t).toISOString();
+    const accountOf = async discordUserId => (await db.query('SELECT id, username FROM arena_accounts WHERE discord_user_id = ?', [discordUserId]))[0] ?? null;
+    const setupRow = ({ id, number, arena, name, data, created_at }) => ({ id: Number(id), number: Number(number), arena, name, data: JSON.parse(data), createdAt: created_at });
+
+    return {
+        accountOf,
+
+        /** Creates the one account a Discord user may have. @returns {Promise<string>} The login. */
+        async register(discordUserId, { login, password }) {
+            const name = username(login);
+            if (await accountOf(discordUserId)) throw new ArenaError('exists', 'You already have an arena account.');
+            const hash = passwordHash(password);
+            try {
+                await db.query('INSERT INTO arena_accounts (discord_user_id, username, password_hash, created_at) VALUES (?, ?, ?, ?)', [discordUserId, name, hash, iso()]);
+            } catch (error) {
+                if (isDuplicate(error)) throw new ArenaError('taken', 'That login is already in use.');
+                throw error;
+            }
+            return name;
+        },
+
+        /** Sets a new password and signs out every session. @returns {Promise<string>} The login. */
+        async resetPassword(discordUserId, password) {
+            const hash = passwordHash(password);
+            const account = await accountOf(discordUserId);
+            if (!account) throw new ArenaError('missing', 'You have no arena account. Use /arena-register.');
+            await db.transaction(async tx => {
+                await tx.query('UPDATE arena_accounts SET password_hash = ? WHERE id = ?', [hash, account.id]);
+                await tx.query('DELETE FROM arena_sessions WHERE account_id = ?', [account.id]);
+            });
+            return account.username;
+        },
+
+        /** Deletes the account and everything it owns; `confirmation` must be its login. */
+        async deleteAccount(discordUserId, confirmation) {
+            const account = await accountOf(discordUserId);
+            if (!account) throw new ArenaError('missing', 'You have no arena account.');
+            if (String(confirmation ?? '').trim().toLowerCase() !== account.username) throw new ArenaError('invalid', 'That is not your login. Nothing was deleted.');
+            await db.transaction(async tx => {
+                // Results first: their setup reference has no cascade.
+                await tx.query('DELETE FROM arena_results WHERE account_id = ?', [account.id]);
+                await tx.query('DELETE FROM arena_accounts WHERE id = ?', [account.id]);
+            });
+        },
+
+        /** @returns {Promise<string|null>} A session token, or null when the login or password is wrong. */
+        async signIn(login, password) {
+            const [account] = await db.query('SELECT id, password_hash FROM arena_accounts WHERE username = ?', [String(login).trim().toLowerCase()]);
+            const ok = await verifyPassword(password, account?.password_hash ?? NO_ACCOUNT_HASH);
+            if (!account || !ok) return null;
+            const token = randomToken();
+            await db.query('DELETE FROM arena_sessions WHERE expires_at <= ?', [iso()]);
+            await db.query('INSERT INTO arena_sessions (token_hash, account_id, expires_at) VALUES (?, ?, ?)', [sha256(token), account.id, iso(now() + SESSION_MS)]);
+            return token;
+        },
+        async session(token) {
+            const [row] = await db.query(`SELECT a.id, a.username, a.discord_user_id FROM arena_sessions s JOIN arena_accounts a ON a.id = s.account_id
+                WHERE s.token_hash = ? AND s.expires_at > ?`, [sha256(token), iso()]);
+            return row ? { id: Number(row.id), username: row.username, discordUserId: row.discord_user_id } : null;
+        },
+        signOut: token => db.query('DELETE FROM arena_sessions WHERE token_hash = ?', [sha256(token)]),
+
+        async setups(accountId) {
+            return (await db.query('SELECT id, number, arena, name, data, created_at FROM arena_setups WHERE account_id = ? ORDER BY number DESC', [accountId])).map(setupRow);
+        },
+        /** Saves setups in order, numbering them per account. @returns {Promise<object[]>} The saved setups. */
+        async addSetups(accountId, setups) {
+            return db.transaction(async tx => {
+                await tx.query('SELECT id FROM arena_accounts WHERE id = ? FOR UPDATE', [accountId]);
+                const [{ last, n }] = await tx.query('SELECT MAX(number) AS last, COUNT(*) AS n FROM arena_setups WHERE account_id = ?', [accountId]);
+                if (Number(n) + setups.length > MAX_SETUPS) throw new ArenaError('conflict', `You can save at most ${MAX_SETUPS} setups. Delete some first.`);
+                const saved = [];
+                for (const { arena, name, data } of setups) {
+                    const row = { number: Number(last ?? 0) + saved.length + 1, arena, name, data: JSON.stringify(data), created_at: iso() };
+                    const { insertId } = await tx.query('INSERT INTO arena_setups (account_id, number, arena, name, data, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+                        [accountId, row.number, row.arena, row.name, row.data, row.created_at]);
+                    saved.push(setupRow({ id: insertId, ...row }));
+                }
+                return saved;
+            });
+        },
+        async deleteSetup(accountId, id) {
+            const [used] = await db.query('SELECT 1 AS present FROM arena_results WHERE account_id = ? AND setup_id = ? LIMIT 1', [accountId, id]);
+            if (used) throw new ArenaError('conflict', 'This setup is in your arena history. Delete those entries first.');
+            const { affectedRows } = await db.query('DELETE FROM arena_setups WHERE account_id = ? AND id = ?', [accountId, id]);
+            if (!affectedRows) throw new ArenaError('missing', 'Setup not found.');
+        },
+
+        async results(accountId) {
+            return (await db.query(`SELECT r.id, r.arena_id, r.outcome, r.created_at, r.setup_id, s.number, s.name, s.arena, s.data
+                FROM arena_results r JOIN arena_setups s ON s.id = r.setup_id WHERE r.account_id = ? ORDER BY r.id DESC`, [accountId]))
+                .map(r => ({ id: Number(r.id), arenaId: Number(r.arena_id), outcome: r.outcome, createdAt: r.created_at,
+                    setup: { id: Number(r.setup_id), number: Number(r.number), name: r.name, arena: r.arena, data: JSON.parse(r.data) } }));
+        },
+        async addResult(accountId, { arenaId, setupId, outcome }) {
+            const [setup] = await db.query('SELECT id FROM arena_setups WHERE account_id = ? AND id = ?', [accountId, setupId]);
+            if (!setup) throw new ArenaError('missing', 'Setup not found.');
+            try {
+                await db.query('INSERT INTO arena_results (account_id, setup_id, arena_id, outcome, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', [accountId, setupId, arenaId, outcome, iso(), iso()]);
+            } catch (error) {
+                if (isDuplicate(error)) throw new ArenaError('conflict', `Arena ${arenaId} is already in your history.`);
+                throw error;
+            }
+        },
+        async setOutcome(accountId, id, outcome) {
+            const [row] = await db.query('SELECT id FROM arena_results WHERE account_id = ? AND id = ?', [accountId, id]);
+            if (!row) throw new ArenaError('missing', 'Entry not found.');
+            await db.query('UPDATE arena_results SET outcome = ?, updated_at = ? WHERE id = ?', [outcome, iso(), id]);
+        },
+        async deleteResult(accountId, id) {
+            const { affectedRows } = await db.query('DELETE FROM arena_results WHERE account_id = ? AND id = ?', [accountId, id]);
+            if (!affectedRows) throw new ArenaError('missing', 'Entry not found.');
+        },
+
+        /** Every registered account with its totals, for the master user. */
+        async accounts() {
+            return (await db.query(`SELECT a.id, a.username, a.discord_user_id, a.created_at,
+                    (SELECT COUNT(*) FROM arena_setups s WHERE s.account_id = a.id) AS setups,
+                    SUM(CASE WHEN r.outcome = 'win' THEN 1 ELSE 0 END) AS wins,
+                    SUM(CASE WHEN r.outcome = 'loss' THEN 1 ELSE 0 END) AS losses,
+                    SUM(CASE WHEN r.outcome = 'pending' THEN 1 ELSE 0 END) AS pending
+                FROM arena_accounts a LEFT JOIN arena_results r ON r.account_id = a.id
+                GROUP BY a.id, a.username, a.discord_user_id, a.created_at ORDER BY a.username`))
+                .map(r => ({ id: Number(r.id), username: r.username, discordUserId: r.discord_user_id, createdAt: r.created_at,
+                    setups: Number(r.setups), wins: Number(r.wins), losses: Number(r.losses), pending: Number(r.pending) }));
+        },
+
+        /** Equippable catalog rows for buildArenaCatalog(). */
+        catalogRows: () => db.query(`SELECT id, name, rarity, stats, crafting, setId, setName, setBonuses FROM items
+            WHERE stat_type IN (${SLOTS.map(() => '?').join(', ')}) ORDER BY id`, SLOTS),
+    };
+}

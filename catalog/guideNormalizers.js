@@ -28,6 +28,7 @@ const S = {
 const range = S.obj({ min: S.int, max: S.int }, ['min', 'max']);
 const itemStats = { type: S.opt(S.str(64)), level: S.opt(S.int), attack: S.opt(S.int), defense: S.opt(S.int), armor: S.opt(S.int), damage: S.opt(S.int), hp: S.opt(S.int), xpGain: S.opt(S.int), stamina: S.opt(S.int), staminaGain: S.opt(S.int), goldGain: S.opt(S.int) };
 const enhancement = S.obj({ name: S.str(191), value: S.num(0, 100000) }, ['name', 'value']);
+const guideSections = S.opt(S.arr(S.obj({ heading: S.str(191), text: v => typeof v === 'string' && v.length > 0 && v.length <= 2000 }, ['heading', 'text']), 32));
 const locatedDetail = S.obj({ id: S.id, name: S.str(191), minLevel: S.opt(S.int), realmId: S.id, realmName: S.opt(S.str(191)),
     sections: v => Array.isArray(v) && v.length > 0 && S.arr(S.obj({ heading: S.str(191), text: S.str(8192) }, ['heading', 'text']), 64)(v),
 }, ['id', 'name', 'realmId', 'sections']);
@@ -38,16 +39,17 @@ export const RECORD_SCHEMAS = Object.freeze({
     item: S.obj({
         id: S.id, name: S.str(191), rarity: S.opt(S.str(64)), imageUrl: S.opt(S.url),
         stats: S.obj(itemStats), enhancements: S.arr(enhancement, 64),
+        crafting: S.opt(S.obj({ attack: S.opt(range), defense: S.opt(range), armor: S.opt(range), damage: S.opt(range), hp: S.opt(range) })),
         droppedBy: S.arr(S.obj({ creatureName: S.str(191), dropRate: S.num(0, 100) }, ['creatureName', 'dropRate']), 200),
         setId: S.opt(S.id), setName: S.opt(S.str(191)),
-        setBonuses: S.opt(S.obj({ ...itemStats, enhancements: S.arr(enhancement, 64) })),
+        setBonuses: S.opt(S.obj({ ...itemStats, enhancements: S.arr(enhancement, 64) })), guideSections,
     }, ['id', 'name', 'stats', 'enhancements', 'droppedBy']),
     creature: S.obj({
         id: S.id, name: S.str(191), description: S.opt(S.str(8192)), imageUrl: S.opt(S.url),
         stats: S.obj({ class: S.opt(S.str(64)), level: S.opt(S.int), attack: range, defense: range, armor: range, damage: range, hp: range, gold: range, xp: range }),
         enhancements: S.arr(S.str(256), 64),
         droppedItems: S.arr(S.obj({ itemId: S.id, itemName: S.opt(S.str(191)) }, ['itemId']), 200),
-        realms: S.arr(S.obj({ realmId: S.id, realmName: S.opt(S.str(191)) }, ['realmId']), 200),
+        realms: S.arr(S.obj({ realmId: S.id, realmName: S.opt(S.str(191)) }, ['realmId']), 200), guideSections,
     }, ['id', 'name', 'stats', 'enhancements', 'droppedItems', 'realms']),
     realm: S.obj({
         id: S.id, name: S.str(191), minLevel: S.opt(S.int),
@@ -161,13 +163,13 @@ export function mapGuideRecord(kind, record) {
     if (kind === 'item') {
         observations.push({ kind: 'item', payload: compact({
             id: record.id, name: record.name, rarity: record.rarity, imageUrl: record.imageUrl, stats: record.stats,
-            enhancements: record.enhancements, droppedBy: record.droppedBy, setId: record.setId, setName: record.setName, setBonuses: record.setBonuses,
+            enhancements: record.enhancements, crafting: record.crafting, droppedBy: record.droppedBy, setId: record.setId, setName: record.setName, setBonuses: record.setBonuses, guideSections: record.guideSections,
             details: record.details,
         }) });
     } else if (kind === 'creature') {
         observations.push({ kind: 'creature', payload: compact({
             id: record.id, name: record.name, imageUrl: record.imageUrl, description: record.description, stats: record.stats,
-            enhancements: record.enhancements, droppedItems: record.droppedItems,
+            enhancements: record.enhancements, droppedItems: record.droppedItems, guideSections: record.guideSections,
         }) });
         for (const d of record.droppedItems ?? []) {
             references.push({ kind: 'item', id: d.itemId, name: d.itemName ?? null });

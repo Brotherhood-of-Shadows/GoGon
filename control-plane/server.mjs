@@ -9,6 +9,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createLimiter } from './limiter.mjs';
 import { hmac, randomToken, safeEqual, verifyPassword } from './crypto.mjs';
 import { VALIDATORS, CONFIG_BY_KEY, SECTIONS, MODULE_INTERVAL_BOUNDS, validateSetting } from '../config/registry.mjs';
 import { describeSettings, applyOverride, getSetting } from '../config/runtime.mjs';
@@ -69,27 +70,6 @@ export function loadControlPlaneConfig(env = process.env) {
     if (VALIDATORS.port(String(cfg.port))) errors.push('GG_CONTROL_PORT is invalid');
     if (errors.length) throw Object.assign(new Error(`Control plane bootstrap is incomplete: ${errors.join('; ')}.`), { errors });
     return cfg;
-}
-
-/** Fixed-window counter keyed by client; used for login failures and general API traffic. */
-function createLimiter({ max, windowMs, now }) {
-    const hits = new Map();
-    return {
-        hit(key) {
-            const t = now();
-            let r = hits.get(key);
-            if (!r || t >= r.resetAt) { r = { count: 0, resetAt: t + windowMs }; hits.set(key, r); }
-            r.count++;
-            if (hits.size > 10_000) for (const [k, v] of hits) if (t >= v.resetAt) hits.delete(k);
-            return { limited: r.count > max, retryAfterS: Math.max(1, Math.ceil((r.resetAt - t) / 1000)) };
-        },
-        peek(key) {
-            const r = hits.get(key);
-            const t = now();
-            return r && t < r.resetAt && r.count >= max ? { limited: true, retryAfterS: Math.max(1, Math.ceil((r.resetAt - t) / 1000)) } : { limited: false };
-        },
-        reset(key) { hits.delete(key); },
-    };
 }
 
 class HttpError extends Error {

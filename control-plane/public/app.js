@@ -318,6 +318,7 @@ function manualDefinition(kind, name) {
     if (name === 'stats') return objectFields(kind === 'creature'
         ? { class: textField(64), level: numberField(), ...Object.fromEntries(['attack', 'defense', 'armor', 'damage', 'hp', 'gold', 'xp'].map(key => [key, { ...objectFields({ min: numberField(), max: numberField() }), required: ['min', 'max'] }])) }
         : ITEM_STAT_FIELDS);
+    if (name === 'crafting') return objectFields(Object.fromEntries(['attack', 'defense', 'armor', 'damage', 'hp'].map(key => [key, { ...objectFields({ min: numberField(), max: numberField() }), required: ['min', 'max'] }])));
     if (name === 'setBonuses') return objectFields({ ...ITEM_STAT_FIELDS, enhancements: enhancementRows() });
     if (name === 'enhancements') return kind === 'creature' ? listFields({ value: textField(256) }, ['value'], 64) : enhancementRows();
     if (name === 'realms') return listFields({ realmId: idField(), realmName: textField(), ...(kind === 'master_realm' ? { minLevel: numberField(0, 2147483647) } : {}) }, ['realmId']);
@@ -329,7 +330,7 @@ function manualDefinition(kind, name) {
     if (name === 'quests') return listFields({ questId: idField(), questName: textField() }, manualEdit ? ['questName'] : ['questId', 'questName']);
     if (name === 'creatures') return listFields({ creatureId: idField(), creatureName: textField() }, ['creatureId']);
     if (name === 'stairways') return listFields({ targetRealmId: idField(), targetRealmName: textField() }, ['targetRealmId']);
-    if (name === 'sections') return listFields({ heading: textField(), text: { type: 'textarea', max: 8192 } }, ['heading', 'text'], 64);
+    if (name === 'sections' || name === 'guideSections') return listFields({ heading: textField(), text: { type: 'textarea', max: 8192 } }, ['heading', 'text'], 64);
     if (name === 'description') return { type: 'textarea', max: 8192 };
     if (['id', 'setId', 'realmId', 'masterRealmId'].includes(name)) return idField();
     if (name === 'minLevel') return numberField(0, 2147483647);

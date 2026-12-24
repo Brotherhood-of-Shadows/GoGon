@@ -24,8 +24,8 @@ export const INCOMPLETE_REASON_LABELS = Object.freeze({
 
 /** Serving columns each kind may return. JSON columns are parsed and size-bounded on the way out. */
 export const SERVING = Object.freeze({
-    item: { table: 'items', list: ['id', 'name', 'rarity', 'imageUrl'], detail: ['id', 'name', 'rarity', 'imageUrl', 'stats', 'enhancements', 'droppedBy', 'setBonuses', 'setId', 'setName', 'details'], json: ['stats', 'enhancements', 'droppedBy', 'setBonuses', 'details'] },
-    creature: { table: 'creatures', list: ['id', 'name', 'imageUrl'], detail: ['id', 'name', 'imageUrl', 'description', 'stats', 'enhancements', 'droppedItems'], json: ['stats', 'enhancements', 'droppedItems'] },
+    item: { table: 'items', list: ['id', 'name', 'rarity', 'imageUrl'], detail: ['id', 'name', 'rarity', 'imageUrl', 'stats', 'enhancements', 'droppedBy', 'setBonuses', 'setId', 'setName', 'guideSections', 'details'], json: ['stats', 'enhancements', 'droppedBy', 'setBonuses', 'guideSections', 'details'] },
+    creature: { table: 'creatures', list: ['id', 'name', 'imageUrl'], detail: ['id', 'name', 'imageUrl', 'description', 'stats', 'enhancements', 'droppedItems', 'guideSections'], json: ['stats', 'enhancements', 'droppedItems', 'guideSections'] },
     realm: { table: 'realms', list: ['id', 'name', 'min_level', 'master_realm_id'], detail: ['id', 'name', 'min_level', 'master_realm_id', 'shops', 'connections', 'map_objects'], json: ['shops', 'connections', 'map_objects'] },
     master_realm: { table: 'master_realms', list: ['id', 'name'], detail: ['id', 'name', 'min_level', 'imageUrl', 'connected_realms'], json: ['connected_realms'] },
     relic: { table: 'relics', list: ['id', 'name', 'realm_id'], detail: ['id', 'name', 'realm_id', 'details'], json: ['details'], natural: true },
@@ -287,6 +287,7 @@ export function createCatalogReader({ db }) {
                     typeDetails: asArray(details.typeDetails).filter(value => typeof value === 'string').slice(0, 16),
                     durability: details.durability && int(details.durability.max) !== null ? { current: int(details.durability.current), max: int(details.durability.max) } : null,
                 },
+                sections: sections({ sections: f.guideSections }),
                 relations: {
                     droppedBy: await relation('itemDroppedBy', [f.id]),
                     ...(f.setId ? { setPieces: await relation('itemSetPieces', [f.setId, f.id]) } : {}),
@@ -300,6 +301,7 @@ export function createCatalogReader({ db }) {
                 class: text(stats.class, 64), level: int(stats.level), description: text(f.description, 4096),
                 stats: Object.fromEntries(['attack', 'defense', 'armor', 'damage', 'hp', 'gold', 'xp'].map(key => [key, range(stats[key])]).filter(([, value]) => value)),
                 enhancements: asArray(f.enhancements).map(value => text(typeof value === 'string' ? value : value?.name, 256)).filter(Boolean),
+                sections: sections({ sections: f.guideSections }),
                 relations: { drops: await relation('creatureDrops', [f.id]), realms: await relation('creatureRealms', [f.id]) },
             };
         },

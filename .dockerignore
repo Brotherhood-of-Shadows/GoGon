@@ -9,6 +9,7 @@ DEBUG
 _sws_dumps
 backup
 docs/private
+docs/guide_data
 tests
 specs
 reconciliation
@@ -22,5 +23,5 @@ bin
 .vscode
 .idea
 Dockerfile
-compose.yaml
+compose*.yaml
 .dockerignore

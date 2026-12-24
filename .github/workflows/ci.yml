@@ -64,6 +64,7 @@ jobs:
         run: >-
           node --import ./tests/helpers/no-network.mjs --import ./tests/helpers/test-database.mjs
           --experimental-test-module-mocks --test
+          "tests/arena/*.test.mjs"
           "tests/data-storage/*.test.mjs"
           "tests/catalog-sync/*.test.mjs"
           "tests/control-plane/*.test.mjs"

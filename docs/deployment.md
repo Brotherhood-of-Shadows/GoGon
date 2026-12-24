@@ -236,6 +236,37 @@ linking the source repository, the Terms of Use, the Privacy Policy and the lice
 license's network-use source offer for Discord users, so keep the repository public and current with
 what the VPS runs.
 
+### Arena site and `/arena-register`, `/arena-recovery`, `/arena-delete`
+
+The public arena site is the `arena` service in `compose.public.yaml`. It publishes no port: the Caddy of
+the cookbook project serves it at `/arena/` over the shared `imob_proxy` network, and it receives only the
+MySQL account and its own settings. Add to `.env`:
+
+```dotenv
+COMPOSE_FILE=compose.yaml:compose.public.yaml
+GG_ARENA_URL=https://<public address>/arena/         # with the final slash
+GG_ARENA_MASTER_DISCORD_ID=<your Discord user ID>    # this account sees everyone's history
+```
+
+Then start GoGon first (it applies migration 025), queue the items for a new Guide read, and start the
+cookbook Caddy with the `/arena/` route:
+
+```sh
+docker network inspect imob_proxy >/dev/null 2>&1 || docker network create --internal imob_proxy
+docker compose up -d --build
+docker compose run --rm gogon node scripts/requeue_guide_details.mjs item
+cd ~/cookbook/cookbook-deployment && docker compose up -d --build --no-deps caddy
+```
+
+The fsdatabase snapshot and Guide reads made before 2026-12-24 have no Defense or Damage for any item, so
+every item is read again: about 16,500 pages, one every 3 seconds, at least 14 hours. Until an item is read
+the arena leaves it out, with its set, and shows how many are missing. When the items are done, run the
+script again with `creature realm` to recover creature descriptions and spawn rates. To count the items left:
+
+```sh
+docker compose exec mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT COUNT(*) AS items, SUM(COALESCE(JSON_TYPE(JSON_EXTRACT(stats, \"$.defense\")), \"NULL\") = \"NULL\") AS unread FROM items WHERE stat_type IN (\"Helmet\", \"Armor\", \"Gloves\", \"Boots\", \"Weapon\", \"Shield\", \"Ring\", \"Amulet\", \"Rune\")"'
+```
+
 ## 6. Catalog (`catalog-sync-v1`)
 
 The Catalog tab keeps items, creatures, realms, and master realms current. It records where each value
@@ -341,7 +372,7 @@ came from, and every change it makes to the tables Discord reads can be rolled b
 
   The earlier Tampermonkey relay and its stage-only tokens remain available for manual recovery; the
   scheduled server reader does not need an extension or a relay token.
-  Manual relays should use the regenerated userscript version 1.0.4 for relic/quest detail support.
+  Manual relays should use the regenerated userscript version 1.0.7 for relic/quest detail and item crafting support.
 
   Relic and quest details follow the live Guide layouts (captured 2026-11-03). A relic stores its
   location, label/value statistics and Enhancements; a quest stores one section per stage with its

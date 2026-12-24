@@ -12,6 +12,7 @@
 import { pathToFileURL } from 'node:url';
 import { getConnection, closeDatabase, clearDatabaseCaches } from '../_gg_data/handler/gg_database.js';
 import { createCatalogStore } from '../_gg_data/handler/catalogStore.js';
+import { snapshotCrafting } from '../catalog/snapshotCrafting.js';
 import { deriveRelations, namesFrom, writeRelations } from '../_gg_data/handler/servingRelations.js';
 
 export const DISCARD_FLAG = '--discard-catalog-projections';
@@ -133,6 +134,7 @@ export async function main({ argv = process.argv.slice(2), fetchJson: fetchSourc
             i.imageUrl || i.image || i.image_url || null,
             safeStringify(i.stats || i.statistics),
             safeStringify(i.enhancements),
+            safeStringify(snapshotCrafting(i.crafting)),
             safeStringify(i.dropped_by || i.droppedBy),
             safeStringify(i.set_bonuses || i.setBonuses),
             i.set_id || i.setId || null,
@@ -159,7 +161,7 @@ export async function main({ argv = process.argv.slice(2), fetchJson: fetchSourc
             realms: await insertRows(tx, 'realms', ['id', 'name', 'min_level', 'master_realm_id', 'creatures', 'relics', 'quests', 'shops', 'connections', 'map_objects'], realmRows),
             relics: await insertRows(tx, 'relics', ['name', 'realm_id'], relicRows),
             creatures: await insertRows(tx, 'creatures', ['id', 'name', 'imageUrl', 'description', 'stats', 'enhancements', 'droppedItems'], creatureRows),
-            items: await insertRows(tx, 'items', ['id', 'name', 'rarity', 'imageUrl', 'stats', 'enhancements', 'droppedBy', 'setBonuses', 'setId', 'setName'], itemRows),
+            items: await insertRows(tx, 'items', ['id', 'name', 'rarity', 'imageUrl', 'stats', 'enhancements', 'crafting', 'droppedBy', 'setBonuses', 'setId', 'setName'], itemRows),
         };
         return { ...base, ...(await writeRelations(tx, relations)) };
     });

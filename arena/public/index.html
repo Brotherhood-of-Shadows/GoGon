@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fallen Sword Arena Optimizer</title>
+  <script src="mode.js"></script>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div>
+        <h1>Fallen Sword Arena Optimizer <span class="version-tag">v11</span></h1>
+        <p class="subtitle">Pick the stats you want, get builds, and see which strong builds they beat</p>
+      </div>
+      <div class="header-badges">
+        <span class="badge" id="datasetCountBadge">Loading sets...</span>
+        <span class="badge badge-accent">Base: 1 / HP: 10 | +1–5% Var | T11+ Def/Arm Fatigue (min 1)</span>
+        <span class="badge" id="accountBadge"></span>
+        <button id="logoutButton" class="btn btn-secondary btn-sm">Sign out</button>
+      </div>
+    </div>
+    <nav class="arena-switch" aria-label="Arena type">
+      <a href="index.html" class="only-none" aria-current="page"><strong>No Moves arena</strong> Basic Attack every turn</a>
+      <a href="index.html" class="only-moves"><strong>No Moves arena</strong> Basic Attack every turn</a>
+      <a href="index.html?arena=moves" class="only-none"><strong>With Moves arena</strong> One skill per turn</a>
+      <a href="index.html?arena=moves" class="only-moves" aria-current="page"><strong>With Moves arena</strong> One skill per turn</a>
+    </nav>
+    <nav class="tab-nav" role="tablist">
+      <button class="tab-button active" data-tab="optimizerTab" role="tab" aria-selected="true">Setup Optimizer</button>
+      <button class="tab-button" data-tab="itemsTab" role="tab" aria-selected="false">My +1 Item List <span class="pill" id="itemsCountPill">0</span></button>
+      <button class="tab-button" data-tab="savedTab" role="tab" aria-selected="false">Saved Setups &amp; 1v1 Sim <span class="pill" id="savedCountPill">0</span></button>
+      <button class="tab-button" data-tab="tournamentTab" role="tab" aria-selected="false">Tournament Meta (8–16P)</button>
+      <button class="tab-button" data-tab="historyTab" role="tab" aria-selected="false">Arena History <span class="pill" id="historyCountPill">0</span></button>
+      <button class="tab-button hidden" id="masterTabButton" data-tab="masterTab" role="tab" aria-selected="false">All Accounts</button>
+      <button class="tab-button" data-tab="explorerTab" role="tab" aria-selected="false">Set Explorer</button>
+      <button class="tab-button only-moves" data-tab="movesTab" role="tab" aria-selected="false">Arena Moves (21)</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div id="toastBanner" class="toast hidden" role="status" aria-live="polite"></div>
+    <p id="catalogNotice" class="card hidden" role="status"></p>
+
+    <!-- TAB 1: SETUP OPTIMIZER -->
+    <section id="optimizerTab" class="tab-panel active">
+      <div class="grid-layout">
+        <aside class="card controls-card" id="optimizerControls">
+          <h2>Find a build</h2>
+          <p class="helper-note">Everything recalculates when you change an option, which can take up to a minute.</p>
+
+          <p class="helper-note only-moves">This arena takes longer, because it also searches for a 10-move order.</p>
+          <details class="plus-one-box only-moves">
+            <summary>Moves I have</summary>
+            <p class="helper-note">Untick the ones you haven't unlocked. Your builds won't use them; opponents still can.</p>
+            <div class="checkbox-grid" id="ownedMovesGroup"></div>
+          </details>
+
+          <div class="form-group">
+            <label for="maxEquipLevelInput">1. Max equip level</label>
+            <input type="number" id="maxEquipLevelInput" min="1" max="10000" value="4640" />
+          </div>
+
+          <div class="form-group only-none">
+            <label for="styleSelect">Build style</label>
+            <select id="styleSelect">
+              <option value="any" selected>Any</option>
+              <option value="noAttack">Without attack (under 10% of stats)</option>
+              <option value="stacked">One stat stacked (60% or more)</option>
+              <option value="both">Without attack and one stat stacked</option>
+            </select>
+            <p class="helper-note">Without attack you still hit 2% of the time, over up to 100 turns.</p>
+          </div>
+
+          <fieldset class="focus-stats">
+            <legend>2. Which stats should be highest?</legend>
+            <div id="focusStatsGroup">
+              <label class="checkbox-label"><input type="checkbox" value="att" /> <span><strong class="tag tag-att">Attack</strong> Above the enemy's Defense you always hit. Otherwise only 2% of the time.</span></label>
+              <label class="checkbox-label"><input type="checkbox" value="def" /> <span><strong class="tag tag-def">Defense</strong> At or above the enemy's Attack, they hit you only 2% of the time.</span></label>
+              <label class="checkbox-label"><input type="checkbox" value="arm" /> <span><strong class="tag tag-arm">Armor</strong> Subtracted from every hit you take.</span></label>
+              <label class="checkbox-label"><input type="checkbox" value="dam" /> <span><strong class="tag tag-dam">Damage</strong> What you deal per hit, minus their Armor.</span></label>
+              <label class="checkbox-label"><input type="checkbox" value="hp" /> <span><strong class="tag tag-hp">HP</strong> How much damage you can take.</span></label>
+            </div>
+            <p class="helper-note">Results have the ticked stats above all others. Tick nothing for the best builds of any type.</p>
+          </fieldset>
+
+          <details class="plus-one-box">
+            <summary>Filters for my builds</summary>
+            <p class="helper-note">Use these for gear you can't get. Opponents are not limited by them.</p>
+          <div class="form-group">
+            <label>Allowed Rarities</label>
+            <div class="checkbox-grid" id="rarityFilterGroup">
+              <label class="checkbox-label"><input type="checkbox" value="Common" checked /> Common</label>
+              <label class="checkbox-label"><input type="checkbox" value="Rare" checked /> Rare</label>
+              <label class="checkbox-label"><input type="checkbox" value="Unique" checked /> Unique</label>
+              <label class="checkbox-label"><input type="checkbox" value="Legendary" checked /> Legendary</label>
+              <label class="checkbox-label"><input type="checkbox" value="Crystalline" checked /> Crystalline</label>
+              <label class="checkbox-label"><input type="checkbox" value="Super Elite" checked /> Super Elite</label>
+              <label class="checkbox-label"><input type="checkbox" value="Epic" checked /> Epic</label>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="requireFullNineSlots" />
+              Only builds that fill all 9 slots
+            </label>
+            <p class="helper-note">Off: also shows builds with an open slot.</p>
+          </div>
+          <div class="form-group">
+            <label for="excludeSetsInput">Skip sets or +1 items you can't get (names, separated by commas)</label>
+            <input type="text" id="excludeSetsInput" autocomplete="off" placeholder="e.g. Pistos Set, Water Chomper Set" />
+          </div>
+
+          </details>
+
+          <details class="plus-one-box">
+            <summary>Hell Forge and +1 items</summary>
+            <p class="helper-note">Hell Forge raises all stats by nearly the same percentage, so it rarely changes which builds are best. It applies to you and your opponents alike, on every item with its perfect craft, never on set bonuses.</p>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="hellForgeSelect">Hell Forge Level</label>
+              <select id="hellForgeSelect">
+                <option value="0">Level 0 (+0%)</option>
+                <option value="1">Level 1 (+1%, min +5)</option>
+                <option value="2">Level 2 (+2%, min +10)</option>
+                <option value="3">Level 3 (+3%, min +15)</option>
+                <option value="4">Level 4 (+5%, min +25)</option>
+                <option value="5" selected>Level 5 (+10%, min +50)</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="plusOneSelect">+1 item in the open slot</label>
+            <select id="plusOneSelect">
+              <option value="auto" selected>Best in slot, chosen for each build</option>
+              <option value="mine">Only from My +1 Item List</option>
+              <option value="none">Leave it open</option>
+            </select>
+            <p class="helper-note">You can change the item on every result. Opponents always use the best one.</p>
+          </div>
+            <div class="form-group">
+              <label for="minEquipLevelInput">Min set level</label>
+              <input type="number" id="minEquipLevelInput" min="1" max="10000" value="1" />
+              <p class="helper-note">Rarely matters: the best builds already use high-level sets.</p>
+            </div>
+          </details>
+
+        </aside>
+
+        <section class="results-column" id="optimizerResults">
+          <div class="card results-header-card">
+            <div class="results-summary-row">
+              <div>
+                <h2 id="resultsHeading">Best builds</h2>
+                <p id="resultsMeta" class="muted" role="status">Calculating…</p>
+              </div>
+              <div class="stat-legend">
+                <span class="tag tag-att">Att</span>
+                <span class="tag tag-def">Def</span>
+                <span class="tag tag-arm">Arm</span>
+                <span class="tag tag-dam">Dam</span>
+                <span class="tag tag-hp">HP</span>
+              </div>
+            </div>
+          </div>
+          <details class="card" open>
+            <summary><strong>Strongest opponents for these rules</strong></summary>
+            <p id="metaNote" class="muted">Calculating…</p>
+            <div class="table-wrapper meta-table">
+              <table class="data-table">
+                <thead><tr><th>Opponent</th><th title="How often a perfect player would pick this build">Share</th><th>Sets</th><th>Att</th><th>Def</th><th>Arm</th><th>Dam</th><th>HP</th><th></th></tr></thead>
+                <tbody id="metaTableBody"></tbody>
+              </table>
+            </div>
+          </details>
+          <div id="optimizerResultsContainer" class="results-list"></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- TAB 2: MY +1 ITEM LIST -->
+    <section id="itemsTab" class="tab-panel">
+      <div class="card">
+        <div class="card-header-flex">
+          <div>
+            <h2>My +1 Non-Set Item List</h2>
+            <p class="muted">Items you own. Kept in this browser. Pick them from the game's item list, or type the stats of one that is not there.</p>
+          </div>
+          <div class="button-group">
+            <button id="exportItemsButton" class="btn btn-secondary">Export Items JSON</button>
+            <label class="btn btn-secondary file-label">
+              Import Items JSON
+              <input type="file" id="importItemsInput" accept=".json" hidden />
+            </label>
+          </div>
+        </div>
+
+        <form id="addPlusOneItemForm" class="item-form-grid">
+          <div class="form-group">
+            <label for="newItemName">Item Name</label>
+            <input type="text" id="newItemName" placeholder="e.g. Custom 4600 Weapon" required />
+          </div>
+          <div class="form-group">
+            <label for="newItemSlot">Slot</label>
+            <select id="newItemSlot">
+              <option value="Helmet">Helmet</option>
+              <option value="Armor">Armor</option>
+              <option value="Gloves">Gloves</option>
+              <option value="Boots">Boots</option>
+              <option value="Weapon" selected>Weapon</option>
+              <option value="Shield">Shield</option>
+              <option value="Ring">Ring</option>
+              <option value="Amulet">Amulet</option>
+              <option value="Rune">Rune</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="newItemLevel">Level</label>
+            <input type="number" id="newItemLevel" min="1" max="10000" value="4600" />
+          </div>
+          <div class="form-group">
+            <label for="newItemAtt">Att</label>
+            <input type="number" id="newItemAtt" value="0" />
+          </div>
+          <div class="form-group">
+            <label for="newItemDef">Def</label>
+            <input type="number" id="newItemDef" value="0" />
+          </div>
+          <div class="form-group">
+            <label for="newItemArm">Arm</label>
+            <input type="number" id="newItemArm" value="0" />
+          </div>
+          <div class="form-group">
+            <label for="newItemDam">Dam</label>
+            <input type="number" id="newItemDam" value="0" />
+          </div>
+          <div class="form-group">
+            <label for="newItemHp">HP</label>
+            <input type="number" id="newItemHp" value="0" />
+          </div>
+          <div class="form-group align-end">
+            <button type="submit" class="btn btn-secondary full-width">Add typed item</button>
+          </div>
+          <div class="form-group align-end">
+            <button type="button" id="pickCatalogItemButton" class="btn btn-primary full-width">Choose from item list…</button>
+          </div>
+        </form>
+        <p class="helper-note">Typed stats must include perfect craft and Hell Forge. Items from the list get both added for you.</p>
+        <div id="myItemsFilterSlot"></div>
+
+        <div class="table-wrapper" style="margin-top:12px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Slot</th>
+                <th>Lvl</th>
+                <th>Item Name</th>
+                <th>Att</th>
+                <th>Def</th>
+                <th>Arm</th>
+                <th>Dam</th>
+                <th>HP</th>
+                <th>Total</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="plusOneItemsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SAVED SETUPS & 1v1 SIMULATOR -->
+    <section id="savedTab" class="tab-panel">
+      <div class="card">
+        <div class="card-header-flex">
+          <div>
+            <h2>1v1 Fight Simulator</h2>
+            <p class="muted">Base Stats = 1, Base HP = 10, +1% to +5% combat-start Attack/Damage variance (rounded DOWN), Turn 11+ Fatigue (-10% Def &amp; Arm only, rounded DOWN), 2% Rule when Atk &le; Def, min 1 damage, Highest-Damage Double-KO tiebreaker.</p>
+          </div>
+        </div>
+        <div class="sim-controls-grid">
+          <div class="form-group">
+            <label for="simFighterASelect">Fighter A</label>
+            <select id="simFighterASelect"></select>
+          </div>
+          <div class="form-group">
+            <label for="simFighterBSelect">Fighter B</label>
+            <select id="simFighterBSelect"></select>
+          </div>
+          <div class="form-group">
+            <label for="simTrialsInput">Simulations</label>
+            <input type="number" id="simTrialsInput" min="1" max="20000" value="2000" />
+          </div>
+          <div class="form-group">
+            <label for="simBaseHpInput">Base HP</label>
+            <input type="number" id="simBaseHpInput" min="1" max="10000" value="10" />
+          </div>
+          <div class="form-group">
+            <label for="simFatiguePctInput">Fatigue % (T11+)</label>
+            <input type="number" id="simFatiguePctInput" min="0" max="50" value="10" />
+          </div>
+          <div class="form-group align-end">
+            <button id="runSimulationButton" class="btn btn-primary full-width">Run 1v1 Sim</button>
+          </div>
+        </div>
+        <div id="simulationOutput" class="sim-output hidden"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header-flex">
+          <div>
+            <h2>Saved Setups</h2>
+            <p class="muted">Kept in your account, separately for each arena. Used by the 1v1 simulator, the Tournament tab and your Arena History. Importing adds to this list.</p>
+          </div>
+          <div class="button-group">
+            <button id="exportSavedButton" class="btn btn-secondary">Export JSON</button>
+            <label class="btn btn-secondary file-label">
+              Import JSON
+              <input type="file" id="importSavedInput" accept=".json" hidden />
+            </label>
+            <button class="btn btn-secondary add-meta-btn">Add strongest opponents</button>
+          </div>
+        </div>
+        <p id="savedNotice" class="muted"></p>
+        <div id="savedFilterSlot"></div>
+        <div id="savedSetupsContainer" class="saved-grid"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: TOURNAMENT META & 8-16 PLAYER BRACKET SIMULATOR -->
+    <section id="tournamentTab" class="tab-panel">
+      <div class="card">
+        <div class="card-header-flex">
+          <div>
+            <h2>Auto-Solve Tournament Meta (Input Players Only)</h2>
+            <p class="muted">Which of your Saved Setups should you bring? Enter the number of players (8–16) and click <strong>Auto-Calculate All Scenarios</strong>. It tries hundreds of possible groups of opponents, all taken from your Saved Setups. Only the player count changes the question; the other two numbers just make the answer more precise, and slower.</p>
+          </div>
+          <div class="button-group">
+            <button class="btn btn-secondary btn-sm add-meta-btn">Add strongest opponents</button>
+            <button id="quickEightPlayerBtn" class="btn btn-secondary btn-sm">8 Players (3 Rds)</button>
+            <button id="quickTwelvePlayerBtn" class="btn btn-secondary btn-sm">12 Players</button>
+            <button id="quickSixteenPlayerBtn" class="btn btn-secondary btn-sm">16 Players (4 Rds)</button>
+          </div>
+        </div>
+
+        <div class="rules-strip">
+          <span><strong>Active Combat Rules:</strong> Base Stats 1 | Base HP <input type="number" id="tourneyBaseHpInput" class="inline-mini-input" value="10" min="1" max="10000" /> | Fatigue <input type="number" id="tourneyFatiguePctInput" class="inline-mini-input" value="10" min="0" max="50" />% (Def &amp; Arm only, Turn 11, 21...91) | Variance +1% to +5% (Att/Dam) | 2% Rule (Atk &le; Def) | Floor Rounding</span>
+        </div>
+
+        <div class="auto-tourney-bar">
+          <div class="form-group">
+            <label for="tourneyPlayersInput">Total Players in Arena (You + Opponents)</label>
+            <input type="number" id="tourneyPlayersInput" min="8" max="16" step="1" value="8" />
+          </div>
+          <div class="form-group">
+            <label for="tourneyPairwiseTrialsInput">1v1 Trials / Pair</label>
+            <input type="number" id="tourneyPairwiseTrialsInput" min="100" max="5000" value="500" />
+          </div>
+          <div class="form-group">
+            <label for="tourneyLobbiesInput">Lobby Scenarios to Test</label>
+            <input type="number" id="tourneyLobbiesInput" min="50" max="2000" value="300" />
+          </div>
+          <div class="form-group align-end">
+            <button id="runAutoTournamentButton" class="btn btn-primary full-width">Auto-Calculate All Scenarios</button>
+          </div>
+        </div>
+
+        <details class="plus-one-box">
+          <summary>Optional: Test One Specific Custom Lobby Manually</summary>
+          <div class="tourney-controls-grid" style="margin-top:10px;">
+            <div class="form-group">
+              <label for="tourneyFieldModeSelect">Opponent Input Mode</label>
+              <select id="tourneyFieldModeSelect">
+                <option value="counts" selected>Exact Opponent Counts (N - 1)</option>
+                <option value="weights">Meta Share % / Weights</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="tourneyBracketsInput">Simulated Brackets</label>
+              <input type="number" id="tourneyBracketsInput" min="500" max="25000" value="5000" />
+            </div>
+            <div class="form-group align-end">
+              <button id="distributeEvenlyBtn" class="btn btn-secondary full-width">Distribute Evenly</button>
+            </div>
+            <div class="form-group align-end">
+              <button id="clearFieldCountsBtn" class="btn btn-secondary full-width">Reset to 0</button>
+            </div>
+            <div class="form-group align-end">
+              <button id="runTournamentSimButton" class="btn btn-primary full-width">Simulate Custom Lobby</button>
+            </div>
+          </div>
+          <div id="fieldCompositionSummary" class="muted" style="margin-bottom:8px;"></div>
+          <div id="tournamentFieldContainer" class="table-wrapper"></div>
+        </details>
+      </div>
+
+      <div id="autoTournamentResultsSection" class="hidden">
+        <div class="card">
+          <h2 id="autoTourneyTitle">Auto-Solved Tournament Probabilities</h2>
+          <p id="autoTourneyMeta" class="muted" style="margin-bottom:12px;"></p>
+          <div id="nashEquilibriumBanner" class="nash-banner"></div>
+          <p class="helper-note"><strong>All Lobbies</strong>: average over every group tried. <strong>Bracket Nash</strong>: against the toughest balanced group, shown above. <strong>Uniform Field</strong>: every opponent equally likely. <strong>Best/Worst-Case</strong>: your luckiest and unluckiest group. With equal builds you would win 1 in N.</p>
+          <div class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>Your Setup</th>
+                  <th>Avg Win % (All Lobbies)</th>
+                  <th>Bracket Nash Win %</th>
+                  <th>Uniform Field Win %</th>
+                  <th>Best-Case Win %</th>
+                  <th>Worst-Case Win %</th>
+                </tr>
+              </thead>
+              <tbody id="autoLeaderboardBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header-flex">
+            <div>
+              <h2>Generated Lobby Scenarios &amp; Best Counter</h2>
+              <p class="muted">Example opponent compositions for this arena size, showing which setup has the highest tournament win probability in each lobby.</p>
+            </div>
+            <input type="text" id="lobbySearchInput" placeholder="Filter lobbies (e.g. Tank, Wall)..." style="max-width:260px;" />
+          </div>
+          <div class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Lobby Composition (N - 1 Opponents)</th>
+                  <th>Best Counter Setup</th>
+                  <th>Win Odds %</th>
+                  <th>Runner-Up Setup</th>
+                </tr>
+              </thead>
+              <tbody id="generatedLobbiesBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="tournamentResultsSection" class="hidden">
+        <div class="card">
+          <h2 id="tournamentLeaderboardTitle">Custom Lobby Win Odds</h2>
+          <p id="tournamentLeaderboardMeta" class="muted" style="margin-bottom:12px;"></p>
+          <div class="table-wrapper">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>Your Setup</th>
+                  <th>1v1 Field WR%</th>
+                  <th>Reach Semis %</th>
+                  <th>Reach Finals %</th>
+                  <th style="min-width:210px;">Win Tournament %</th>
+                </tr>
+              </thead>
+              <tbody id="tournamentLeaderboardBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div id="pairwiseCardSection" class="card hidden">
+        <h2>Pairwise 1v1 Win-Rate Matrix (Row beats Column %)</h2>
+        <p class="muted" style="margin-bottom:12px;">Exact v11 rules: Base Stats 1, Base HP 10, +1–5% Att/Dam variance (floor), Turn 11+ Def/Arm Fatigue (floor), 2% rule (Atk &le; Def), min 1 dmg, Highest-Damage Double-KO tiebreaker.</p>
+        <div class="table-wrapper" id="pairwiseMatrixContainer"></div>
+      </div>
+    </section>
+
+    <!-- ARENA HISTORY -->
+    <section id="historyTab" class="tab-panel">
+      <div class="card">
+        <h2>Record an arena</h2>
+        <form id="resultForm" class="item-form-grid">
+          <div class="form-group"><label for="resultArenaId">Arena ID</label><input type="number" id="resultArenaId" min="1" step="1" placeholder="1177796" required /></div>
+          <div class="form-group"><label for="resultSetup">Setup used</label><select id="resultSetup" required></select></div>
+          <div class="form-group"><label for="resultOutcome">Result</label><select id="resultOutcome"><option value="pending">Not known yet</option><option value="win">Win</option><option value="loss">Loss</option></select></div>
+          <div class="form-group align-end"><button type="submit" class="btn btn-primary full-width">Record</button></div>
+        </form>
+      </div>
+      <div class="card" id="historyView"></div>
+    </section>
+
+    <!-- ALL ACCOUNTS (master user) -->
+    <section id="masterTab" class="tab-panel">
+      <div class="card">
+        <h2>All accounts</h2>
+        <div class="filter-bar"><input type="search" id="accountSearch" placeholder="Login or Discord ID" aria-label="Login or Discord ID" /></div>
+        <div class="table-wrapper"><table class="data-table">
+          <thead><tr><th>Login</th><th>Discord ID</th><th>Registered</th><th>Setups</th><th>Win / loss</th><th></th></tr></thead>
+          <tbody id="accountsBody"></tbody>
+        </table></div>
+      </div>
+      <div class="card hidden" id="accountHistoryView"></div>
+    </section>
+
+    <!-- TAB 5: SET EXPLORER -->
+    <section id="explorerTab" class="tab-panel">
+      <div class="card">
+        <h2>Set Explorer</h2>
+        <div class="filter-bar">
+          <input type="text" id="explorerSearchInput" placeholder="Search set name..." />
+          <input type="number" id="explorerMinLevelInput" placeholder="Min Level" aria-label="Min level" />
+          <input type="number" id="explorerMaxLevelInput" placeholder="Max Level" value="4640" />
+          <select id="explorerRaritySelect">
+            <option value="">All Rarities</option>
+            <option value="Rare">Rare</option>
+            <option value="Unique">Unique</option>
+            <option value="Legendary">Legendary</option>
+            <option value="Crystalline">Crystalline</option>
+            <option value="Super Elite">Super Elite</option>
+          </select>
+          <select id="explorerSlotSelect">
+            <option value="">Any Slot</option>
+            <option value="Helmet">Helmet</option>
+            <option value="Armor">Armor</option>
+            <option value="Gloves">Gloves</option>
+            <option value="Boots">Boots</option>
+            <option value="Weapon">Weapon</option>
+            <option value="Shield">Shield</option>
+            <option value="Ring">Ring</option>
+            <option value="Amulet">Amulet</option>
+            <option value="Rune">Rune</option>
+          </select>
+          <select id="explorerSortSelect">
+            <option value="totalDesc">Sort: Total Stats (High-Low)</option>
+            <option value="perSlotDesc">Sort: Stats/Slot (High-Low)</option>
+            <option value="levelDesc">Sort: Level (High-Low)</option>
+            <option value="attDesc">Sort: Attack (High-Low)</option>
+            <option value="defDesc">Sort: Defense (High-Low)</option>
+            <option value="armDesc">Sort: Armor (High-Low)</option>
+            <option value="damDesc">Sort: Damage (High-Low)</option>
+            <option value="hpDesc">Sort: HP (High-Low)</option>
+          </select>
+        </div>
+        <p class="muted">Totals include perfect craft and the set bonus, without Hell Forge.</p>
+        <p id="explorerCountText" class="muted"></p>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Lvl</th>
+                <th>Set Name</th>
+                <th>Rarity</th>
+                <th>Slots</th>
+                <th>Att</th>
+                <th>Def</th>
+                <th>Arm</th>
+                <th>Dam</th>
+                <th>HP</th>
+                <th>Total</th>
+                <th>/Slot</th>
+              </tr>
+            </thead>
+            <tbody id="explorerTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 6: ARENA MOVES REFERENCE -->
+    <section id="movesTab" class="tab-panel">
+      <div class="card">
+        <div class="card-header-flex">
+          <div>
+            <h2>Arena Combat Moves Reference</h2>
+            <p class="muted">A setup uses <strong>10 total combat moves</strong> (max <strong>3</strong> of each move; Basic Attack is unlimited). One skill is used per turn: Block only blocks, and a successful Deflect sends the damage back that same turn.</p>
+          </div>
+          <button id="downloadMovesCsvButton" class="btn btn-secondary">Download arena_moves-v3.csv</button>
+        </div>
+        <div class="filter-bar">
+          <input type="text" id="movesSearchInput" placeholder="Search move name or matchup effect..." />
+          <select id="movesCategorySelect">
+            <option value="">All Categories</option>
+            <option value="Basic">Basic</option>
+            <option value="Offensive">Offensive</option>
+            <option value="Offensive / Status">Offensive / Status</option>
+            <option value="Defensive">Defensive</option>
+            <option value="Defensive / Counter">Defensive / Counter</option>
+            <option value="Status / DoT">Status / DoT</option>
+            <option value="Status / Control">Status / Control</option>
+            <option value="Debuff">Debuff</option>
+            <option value="Utility">Utility</option>
+          </select>
+        </div>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Move Name</th>
+                <th>Category</th>
+                <th>Max/Setup</th>
+                <th>Base Description</th>
+                <th>Matchup Interactions</th>
+              </tr>
+            </thead>
+            <tbody id="movesTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="itemPicker" class="card" aria-labelledby="pickerTitle">
+    <div class="card-header-flex"><h2 id="pickerTitle"></h2><button type="button" id="pickerClose" class="btn btn-secondary btn-sm">Close</button></div>
+    <div id="pickerFilterSlot"></div>
+    <p id="pickerCount" class="muted" role="status"></p>
+    <div class="table-wrapper"><table class="data-table">
+      <thead><tr><th>Lvl</th><th>Item</th><th>Rarity</th><th>Att</th><th>Def</th><th>Arm</th><th>Dam</th><th>HP</th><th></th></tr></thead>
+      <tbody id="pickerBody"></tbody>
+    </table></div>
+  </dialog>
+
+  <script src="moves.js"></script>
+  <script src="engine.js"></script>
+  <script src="tracker.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

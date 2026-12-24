@@ -13,6 +13,9 @@ import { guideCommand, handleGuideAutocomplete, handleGuideCommand, handleGuideC
 // /about offers the AGPL Corresponding Source, the Terms of Use and the Privacy Policy.
 import { aboutCommand, handleAboutCommand } from './discord_modules/about.js';
 
+// /arena-register, /arena-recovery and /arena-delete manage accounts of the arena site (arena/server.mjs).
+import { arenaCommands, handleArenaCommand, handleArenaModal } from './discord_modules/arena.js';
+
 import { handleGvgCooldownInteraction } from './discord_modules/gvg.js';
 import { handleBuffInteraction, handleBeBuffInteraction, handleCheckBuffsInteraction } from './discord_modules/buffs.js';
 
@@ -86,6 +89,7 @@ export async function setupDiscord(token, appId, guildId) {
                 gvgCmd.toJSON(),
                 guideCommand.toJSON(),
                 aboutCommand.toJSON(),
+                ...arenaCommands.map(command => command.toJSON()),
             ] }
         );
         console.log('[GoGon] ✅ Slash commands registered successfully');
@@ -106,6 +110,8 @@ export async function setupDiscord(token, appId, guildId) {
         if (!interaction.isChatInputCommand()) {
             if (typeof interaction.customId === 'string' && interaction.customId.startsWith('guide:')) {
                 await handleGuideComponent(interaction).catch(error => console.error('[GoGon] ❌ /guide component failed:', error?.code ?? error?.name ?? 'error'));
+            } else if (interaction.isModalSubmit?.() && interaction.customId.startsWith('arena:')) {
+                await handleArenaModal(interaction).catch(error => console.error('[GoGon] ❌ Arena modal failed:', error?.code ?? error?.name ?? 'error'));
             }
             return;
         }
@@ -126,6 +132,8 @@ export async function setupDiscord(token, appId, guildId) {
                 await handleGuideCommand(interaction);
             } else if (commandName === 'about') {
                 await handleAboutCommand(interaction);
+            } else if (commandName.startsWith('arena-')) {
+                await handleArenaCommand(interaction);
             }
         } catch (error) {
             console.error(`[GoGon] ❌ Error handling command ${commandName}:`, error);

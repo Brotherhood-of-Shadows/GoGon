@@ -69,7 +69,7 @@ test('cards carry each kind\'s fields and bounded relations without provenance o
         completeness: 'incomplete', reasons: ['guide_detail_missing', 'required_field_missing'], rarity: 'Epic', type: 'Weapon', level: 6000,
         stats: { attack: 16940, damage: 7260 }, enhancements: [{ name: 'Dodge', value: 100 }],
         set: { id: 77, name: 'Twangy Set', bonuses: { attack: 50, enhancements: [{ name: 'Duelist', value: 5 }] } },
-        tooltip: { rows: [], notes: ['Used in recipes'], typeDetails: [], durability: { current: 160, max: 160 } }, relations: undefined,
+        tooltip: { rows: [], notes: ['Used in recipes'], typeDetails: [], durability: { current: 160, max: 160 } }, sections: [], relations: undefined,
     });
     assert.deepEqual(item.relations, {
         droppedBy: { kind: 'creature', total: 1, entries: [{ kind: 'creature', id: 2277, name: 'Glacial Rat', known: true }] },

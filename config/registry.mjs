@@ -58,6 +58,8 @@ export const VALIDATORS = {
     'scrypt-hash': v => (/^scrypt\$\d+\$\d+\$\d+\$[A-Za-z0-9+/=]{16,}\$[A-Za-z0-9+/=]{40,}$/.test(v) ? null : 'Must be a hash from scripts/control-plane/hash-password.mjs.'),
     'base64-32-bytes': v => (/^[A-Za-z0-9+/]{43}=$/.test(v) && Buffer.from(v, 'base64').length === 32 ? null : 'Must be 32 random bytes, base64-encoded.'),
     'min-32-chars': v => (v.length >= 32 && v.length <= 512 ? null : 'Must be 32-512 characters.'),
+    'site-url': v => (v === '' || /^https:\/\/[^\s/?#@]+\/(?:[\w-]+\/)*$/.test(v) || /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/$/.test(v)
+        ? null : 'Must be empty or an https:// address ending in a slash.'),
     username: v => (/^[A-Za-z0-9_.-]{3,64}$/.test(v) ? null : '3-64 letters, digits, dot, dash, or underscore.'),
 };
 
@@ -212,13 +214,19 @@ export const CONFIG_DEFINITIONS = Object.freeze([
         reloadMode: 'bootstrap', validator: 'base64-32-bytes', owners: ['control-plane'], description: 'AES-256-GCM key for account profiles and secret overrides.' }),
     def('GG_CONTROL_ENCRYPTION_KEY_PREVIOUS', { label: 'Previous encryption key', section: 'control', type: 'secret', sensitivity: 'secret',
         reloadMode: 'bootstrap', validator: 'base64-32-bytes', owners: ['control-plane'], description: 'Only during key rotation (scripts/control-plane/rotate-key.mjs).' }),
+
+    // --- Arena site (its own container; specs/tasks/2026-12-arena.md) ---
+    def('GG_ARENA_URL', { label: 'Arena site URL', section: 'arena', type: 'string', sensitivity: 'public',
+        reloadMode: 'bootstrap', validator: 'site-url', owners: ['arena', 'discord'], description: 'Public address with its path and a final slash, such as https://203.0.113.7/arena/. The arena site does not start without it.' }),
+    def('GG_ARENA_MASTER_DISCORD_ID', { label: 'Arena master user', section: 'arena', type: 'string', sensitivity: 'private',
+        reloadMode: 'bootstrap', validator: 'optional-snowflake', owners: ['arena'], description: 'Discord user ID whose arena account can see every account.' }),
 ]);
 
 export const CONFIG_BY_KEY = new Map(CONFIG_DEFINITIONS.map(d => [d.key, d]));
 
 export const SECTIONS = Object.freeze({
     account: 'Game account', session: 'Game session', catalog: 'Guide catalog', discord: 'Discord bot', webhooks: 'Webhooks',
-    notifications: 'Notifications', gear: 'Gear swap', debug: 'Logging and debugging', storage: 'Storage', control: 'Control plane',
+    notifications: 'Notifications', gear: 'Gear swap', debug: 'Logging and debugging', storage: 'Storage', control: 'Control plane', arena: 'Arena site',
 });
 
 export const RELOAD_MODES = Object.freeze(['hot', 'subsystem-rebind', 'controlled-session-switch', 'bootstrap']);

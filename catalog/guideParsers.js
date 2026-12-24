@@ -96,7 +96,9 @@ export function parseItemType(value) {
     return { type: match ? match[1] : text, rarity: match ? match[2] : null };
 }
 
-function readStats(cells, into) {
+function readStats(row, into) {
+    // Guide rows hold two label/value pairs with a blank cell between them.
+    const cells = row.filter(cell => cleanText(cell.textContent));
     for (let i = 0; i + 1 < cells.length; i += 2) {
         const label = cleanText(cells[i].textContent)?.replace(/:$/, '');
         const key = itemStatField(label);
@@ -106,7 +108,16 @@ function readStats(cells, into) {
     }
 }
 
-function readEnhancements(cells, into) {
+// "Attack: | 12 | - | 120": what a crafted copy of the item can add to that stat.
+const CRAFTED_STATS = ['attack', 'defense', 'armor', 'damage', 'hp'];
+function readCrafting(cells, into) {
+    const key = itemStatField(cleanText(cells[0].textContent));
+    const range = cells.slice(1).map(cell => cell.textContent).join(' ').replace(/,/g, '').match(/(\d+)\s*-\s*(\d+)/);
+    if (CRAFTED_STATS.includes(key) && range) into[key] = { min: Number(range[1]), max: Number(range[2]) };
+}
+
+function readEnhancements(row, into) {
+    const cells = row.filter(cell => cleanText(cell.textContent));
     for (let i = 0; i + 1 < cells.length; i += 2) {
         const name = cleanText(cells[i].textContent)?.replace(/:$/, '');
         const m = String(cells[i + 1].textContent).match(/(\d+)%/);
@@ -114,40 +125,72 @@ function readEnhancements(cells, into) {
     }
 }
 
+// Cells of this row only: a layout or potion row also contains the cells of its nested table.
+const ownCells = row => [...row.children].filter(cell => String(cell.tagName).toLowerCase() === 'td');
+
+/** Text of page sections without a field of their own, in page order. "[none]" and "None" are left out. */
+function sectionCollector() {
+    const lines = new Map();
+    return {
+        add(heading, text) {
+            const line = cleanText(text, 2000);
+            if (!heading || !line || /^(?:\[.*\]|none)$/i.test(line)) return;
+            if (!lines.has(heading)) lines.set(heading, []);
+            lines.get(heading).push(line);
+        },
+        list: () => [...lines].slice(0, 32).map(([heading, texts]) => ({ heading, text: [...new Set(texts)].join('\n').slice(0, 2000) })),
+    };
+}
+
+const uniqueByName = list => list.filter((entry, i) => list.findIndex(other => other.name === entry.name) === i);
+
 export function parseItemDetail(doc, id) {
     let name = null;
     let rarity = null;
+    let table = null;
     for (const cell of doc.querySelectorAll('td.tHeader[colspan="10"]')) {
         const bold = cleanText(cell.querySelector('b')?.textContent);
         if (!bold) continue;
-        const rest = cleanText(cell.textContent, 300)?.replace(bold, '').trim() ?? '';
+        // A browser helper can append a link such as "[AH]" to the title the relay reads.
+        const rest = cleanText(cell.textContent, 300)?.replace(bold, '').replace(/\[[^\]]*\]\s*$/, '').trim() ?? '';
         if (rest.startsWith('(') && rest.endsWith(')')) {
             const inner = rest.slice(1, -1).trim();
-            if (RARITIES.some(r => inner.toLowerCase().startsWith(r))) { name = bold; rarity = cleanText(inner, 64); break; }
-        } else if (bold.length > 3) { name = bold; break; }
+            if (RARITIES.some(r => inner.toLowerCase().startsWith(r))) { name = bold; rarity = cleanText(inner, 64); table = cell.closest('table'); break; }
+        } else if (bold.length > 3) { name = bold; table = cell.closest('table'); break; }
     }
     if (!name) return null;
 
     const stats = {};
     const enhancements = [];
+    const crafting = {};
     const droppedBy = [];
     const setStats = {};
     const setEnhancements = [];
+    const extra = sectionCollector();
     let setName = null;
     let setId = null;
     let section = null;
-    for (const row of doc.querySelectorAll('tr')) {
-        const cells = [...row.querySelectorAll('td')];
+    for (const row of table.querySelectorAll('tr')) {
+        const cells = ownCells(row);
         if (!cells.length) continue;
         if (cells.length === 1 && cells[0].classList.contains('tHeader') && cells[0].querySelector('b')) {
-            section = cleanText(cells[0].querySelector('b').textContent);
+            const heading = cleanText(cells[0].querySelector('b').textContent);
+            section = heading === name ? null : heading;
             continue;
         }
-        if (section === 'Statistics') readStats(cells, stats);
-        else if (section === 'Enhancements') readEnhancements(cells, enhancements);
-        else if (section === 'Dropped By' && cells.length >= 2) {
-            const creatureName = cleanText(cells[0].textContent)?.replace(/:$/, '');
-            const m = String(cells[1].textContent).match(/([\d.]+)%/);
+        const texts = cells.map(cell => cleanText(cell.textContent, 2000)).filter(Boolean);
+        if (row.closest('table') !== table) { // a potion's table: Skill, Level, Duration, Description
+            if (texts.length === 4 && texts[0] !== 'Skill') extra.add('Skills', `${texts[0]} (level ${texts[1]}, ${texts[2]}): ${texts[3]}`);
+        } else if (section === null) extra.add('Notes', texts.join(' '));
+        else if (section === 'Statistics') {
+            if (row.querySelector('table')) continue;
+            readStats(cells, stats);
+            for (let i = 0; i + 1 < texts.length; i += 2) if (!itemStatField(texts[i])) extra.add('Recipe', `${texts[i]} ${texts[i + 1]}`);
+        } else if (section === 'Enhancements') readEnhancements(cells, enhancements);
+        else if (section === 'Crafting') readCrafting(cells, crafting);
+        else if (section === 'Dropped By') {
+            const creatureName = texts[0]?.replace(/:$/, '').slice(0, PARSER_LIMITS.name);
+            const m = String(texts[1]).match(/([\d.]+)%/);
             if (creatureName && m && droppedBy.length < 200) droppedBy.push({ creatureName, dropRate: Number(m[1]) });
         } else if (section === 'Set Bonuses') {
             const link = cells.length === 1 ? cells[0].querySelector('a[href*="search_set_id"]') : null;
@@ -155,9 +198,10 @@ export function parseItemDetail(doc, id) {
                 setName = cleanText(link.textContent);
                 setId = idFromHref(link.getAttribute('href'), 'search_set_id');
             } else if (cells.length > 1) {
-                readStats(cells.filter(c => cleanText(c.textContent)), setStats);
+                readStats(cells, setStats);
             }
         } else if (section === 'Set Enhancements') readEnhancements(cells, setEnhancements);
+        else extra.add(section, texts.join(' '));
     }
     const image = doc.querySelector('img[src*="cdn"]');
     const isSet = Boolean(setName || setEnhancements.length);
@@ -168,10 +212,13 @@ export function parseItemDetail(doc, id) {
         imageUrl: imageUrl(image?.getAttribute('src')),
         stats,
         enhancements,
+        crafting: Object.keys(crafting).length ? crafting : null,
         droppedBy,
         setId,
         setName,
-        setBonuses: isSet ? { ...setStats, enhancements: setEnhancements } : null,
+        // The Guide prints some set enhancements twice.
+        setBonuses: isSet ? { ...setStats, enhancements: uniqueByName(setEnhancements) } : null,
+        guideSections: extra.list(),
     };
 }
 
@@ -180,16 +227,12 @@ export function parseItemDetail(doc, id) {
 const RANGE_STATS = { 'Attack:': 'attack', 'Defense:': 'defense', 'Armor:': 'armor', 'Damage:': 'damage', 'HP:': 'hp', 'Gold:': 'gold', 'XP:': 'xp' };
 
 export function parseCreatureDetail(doc, id) {
-    const name = cleanText(doc.querySelector('.tHeader b')?.textContent);
+    const header = doc.querySelector('.tHeader b');
+    const name = cleanText(header?.textContent);
     if (!name) return null;
-    const rows = [...doc.querySelectorAll('tr')];
-    let description = null;
-    for (let i = 0; i < rows.length; i++) {
-        if (cleanText(rows[i].querySelector('.tHeader b')?.textContent) !== name) continue;
-        const cell = rows[i + 1]?.querySelector('td[colspan="10"]');
-        if (cell && !cell.classList.contains('tHeader')) description = cleanText(cell.textContent, PARSER_LIMITS.text);
-        break;
-    }
+    const rows = [...header.closest('table').querySelectorAll('tr')];
+    const below = rows[rows.indexOf(header.closest('tr')) + 1]?.querySelector('td[colspan="10"]');
+    const description = below && !below.classList.contains('tHeader') ? cleanText(below.textContent, PARSER_LIMITS.text) : null;
     const stats = {};
     const cells = [...doc.querySelectorAll('td')];
     cells.forEach((cell, i) => {
@@ -203,15 +246,15 @@ export function parseCreatureDetail(doc, id) {
         }
     });
     const enhancements = [];
-    let inEnhancements = false;
+    const extra = sectionCollector();
+    let section = null;
     for (const row of rows) {
-        const header = row.querySelector('.tHeader');
-        if (header && /Enhancements/.test(header.textContent)) { inEnhancements = true; continue; }
-        if (inEnhancements && header) inEnhancements = false;
-        if (inEnhancements) {
-            const text = cleanText(row.textContent, 256);
+        const heading = cleanText(row.querySelector('.tHeader')?.textContent);
+        if (heading) { section = heading; continue; }
+        const text = cleanText(ownCells(row).map(cell => cell.textContent).join(' '), 256);
+        if (section === 'Enhancements') {
             if (text && !text.includes('[no enhancements]') && enhancements.length < 64) enhancements.push(text);
-        }
+        } else if (['Spawning Information', 'Scavenging Caves', 'Additional Notes'].includes(section)) extra.add(section, ownCells(row).map(cell => cell.textContent).join(' '));
     }
     const droppedItems = [];
     const seenItems = new Set();
@@ -230,7 +273,7 @@ export function parseCreatureDetail(doc, id) {
         realms.push({ realmId, realmName: cleanText(a.textContent) });
     }
     return {
-        id, name, description, stats, enhancements, droppedItems, realms,
+        id, name, description, stats, enhancements, droppedItems, realms, guideSections: extra.list(),
         imageUrl: imageUrl(doc.querySelector('.creatureImg img')?.getAttribute('src')),
     };
 }
@@ -254,11 +297,11 @@ export function parseRealmDetail(doc, id) {
     if (!name) return null;
     const stairways = [];
     const seenStairs = new Set();
-    for (const img of doc.querySelectorAll('a[href*="realm_id="] img[src*="stairways"]')) {
+    for (const img of doc.querySelectorAll('a[href*="realm_id="] img[onmouseover*="Stairway to"]')) {
         const target = idFromHref(img.closest('a')?.getAttribute('href'), 'realm_id');
         if (!target || seenStairs.has(target)) continue;
         seenStairs.add(target);
-        const tip = String(img.getAttribute('onmouseover') ?? '').match(/Stairway to (.+?)['"]?\)/);
+        const tip = String(img.getAttribute('onmouseover') ?? '').match(/Stairway to (.+?)['"]\)/);
         stairways.push({ targetRealmId: target, targetRealmName: cleanText(tip?.[1]) });
     }
     return {

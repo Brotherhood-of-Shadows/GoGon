@@ -48,11 +48,11 @@ mock.module(new URL('../../session.mjs', import.meta.url).href, {
 const buffs = await import('../../discord_modules/buffs.js');
 const { useBESequence } = await import('../../discord_modules/inventory.js');
 const { getBuffNameById } = await import('../../game_modules/buffParser.js');
-const { toBuffsList, resolveBuffIds, ensureMetaBuffs, EPICS_IDS, ID_TO_NAME, NAME_TO_ID, META_IDS } = buffs;
+const { toBuffsList, resolveBuffIds, ensureMetaBuffs, EPICS_IDS, ID_TO_NAME, NAME_TO_ID, META_IDS, MASTER_CASTER_ID } = buffs;
 
 const PARSED_AT = 1_758_700_000;
 const buffsAt = list => ({ buffsList: list, parsedAt: PARSED_AT });
-const fullMeta = [...META_IDS.map(id => ({ id, level: 200 })), { id: 129, level: 1 }];
+const fullMeta = [...[MASTER_CASTER_ID, ...META_IDS].map(id => ({ id, level: 209 })), { id: 129, level: 1 }];
 
 function fakeInteraction(options = {}) {
     const replies = [];
@@ -87,22 +87,43 @@ test('DISC-TASK-001: ensureMetaBuffs iterates buffsList and skips casting when m
     const meta = await ensureMetaBuffs();
     assert.deepEqual(meta.applied, []);
     assert.equal(meta.hasEnhancer, true);
-    assert.equal(meta.minLevel, 200);
+    assert.equal(meta.minLevel, 209);
     assert.equal(casts.length, 0);
 });
 
-test('DISC-TASK-001: ensureMetaBuffs casts only the meta buffs below the level floor', async () => {
-    buffsResult = buffsAt([{ id: 42, level: 180 }]); // Extend at 180, no Buff Enhancer -> floor 175
+const self = (...ids) => ({ target: 'FixtureBot', ids });
+
+test('/buff: Master Caster is cast once, before the meta buffs below level 180', async () => {
+    buffsResult = buffsAt([{ id: 42, level: 180 }, { id: 65, level: 175 }]); // no Buff Enhancer
     const meta = await ensureMetaBuffs();
-    assert.equal(meta.minLevel, 175);
-    assert.deepEqual(meta.applied, [126, 65, 160]);
-    assert.deepEqual(casts, [{ target: 'FixtureBot', ids: [126, 65, 160] }]);
+    assert.equal(meta.minLevel, 180);
+    assert.deepEqual(meta.applied, [MASTER_CASTER_ID, 126, 65, 160]);
+    assert.deepEqual(casts, [self(MASTER_CASTER_ID), self(126, 65, 160)]);
+});
+
+test('/bebuff: Master Caster is cast twice after the potions, then the meta buffs, then the request', async () => {
+    buffsResult = buffsAt([{ id: 129, level: 1 }, { id: 42, level: 203 }]);
+    availableSkills = [13];
+    await buffs.handleBeBuffInteraction(fakeInteraction({ target: 'Target', buffs: 'absorb' }));
+    assert.deepEqual(casts, [self(MASTER_CASTER_ID), self(MASTER_CASTER_ID), self(...META_IDS), { target: 'Target', ids: [13] }]);
+});
+
+test('/bebuff: a Master Caster already at 203 needs only the second cast', async () => {
+    buffsResult = buffsAt([{ id: 129, level: 1 }, { id: MASTER_CASTER_ID, level: 203 }, ...META_IDS.map(id => ({ id, level: 209 }))]);
+    assert.deepEqual((await ensureMetaBuffs()).applied, [MASTER_CASTER_ID]);
+});
+
+test('ensureMetaBuffs falls back to the old level floor when Master Caster cannot be cast', async () => {
+    buffsResult = buffsAt(META_IDS.map(id => ({ id, level: 175 })));
+    quickbuffPage = '<div id="quickbuff-report"><p>You cannot cast this.</p></div>';
+    const meta = await ensureMetaBuffs();
+    assert.deepEqual([meta.applied, meta.minLevel, casts], [[], 175, [self(MASTER_CASTER_ID)]]);
 });
 
 test('DISC-TASK-001: ensureMetaBuffs treats a failed getBuffs as no active buffs', async () => {
     buffsResult = undefined;
     const meta = await ensureMetaBuffs();
-    assert.deepEqual(meta.applied, META_IDS);
+    assert.deepEqual(meta.applied, [MASTER_CASTER_ID, ...META_IDS]);
 });
 
 test('AC-DISC-002: /checkbuffs computes remaining time as expire_time - parsedAt', async () => {
@@ -167,6 +188,7 @@ test('REC-TASK-004: buff names resolve case-insensitively against the Title Case
     assert.deepEqual(resolveBuffIds('absorb, Death Wish, 97'), [13, 34, 97]);
     assert.deepEqual(resolveBuffIds('shield w'), [135]); // prefix match
     assert.deepEqual(resolveBuffIds('pvp prestige'), [69]);
+    assert.deepEqual(resolveBuffIds("master caster, Serpent's Pact, bloodlust"), [141, 209, 203]);
 });
 
 test('REC-TASK-004: the backup "bloodthirst" and "deathwish" names resolve without renaming the buffs', () => {

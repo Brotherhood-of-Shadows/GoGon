@@ -97,7 +97,7 @@ test('AC-DISC-001: registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /guide a
 
     const [{ route, body }] = rest.puts;
     assert.equal(route, Routes.applicationGuildCommands(APP_ID, GUILD_ID));
-    assert.deepEqual(body.map(c => c.name), ['buff', 'bebuff', 'checkbuffs', 'gvgcooldown', 'guide', 'about']);
+    assert.deepEqual(body.map(c => c.name), ['buff', 'bebuff', 'checkbuffs', 'gvgcooldown', 'guide', 'about', 'arena-register', 'arena-recovery', 'arena-delete']);
     const options = Object.fromEntries(body.map(c => [c.name, (c.options ?? []).map(o => [o.name, o.required])]));
     assert.deepEqual(options, {
         buff: [['target', true], ['buffs', true]],
@@ -106,6 +106,7 @@ test('AC-DISC-001: registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /guide a
         gvgcooldown: [],
         guide: [...['item', 'creature', 'realm', 'master-realm', 'relic', 'quest'].map(name => [name, undefined]), ['browse', undefined]],
         about: [],
+        'arena-register': [], 'arena-recovery': [], 'arena-delete': [],
     });
     const guide = body.find(c => c.name === 'guide');
     const [browse] = guide.options.filter(sub => sub.name === 'browse');
