@@ -325,6 +325,8 @@ function manualDefinition(kind, name) {
     if (name === 'droppedItems') return listFields({ itemId: idField(), itemName: textField() }, ['itemId']);
     if (name === 'droppedBy') return listFields({ creatureName: textField(), dropRate: numberField(0, 100, 'any') }, manualEdit ? ['creatureName'] : ['creatureName', 'dropRate']);
     if (name === 'mapObjects' || name === 'details') return { type: 'tree' };
+    if (name === 'items') return listFields({ itemId: idField(), itemName: textField(), price: numberField(0), currency: textField(32) }, ['itemId'], 150);
+    if (name === 'location') return textField(32);
     if (name === 'shops') return listFields({ shopId: idField(), shopName: textField() }, ['shopId']);
     if (name === 'relics') return listFields({ relicId: idField(), relicName: textField() }, ['relicName']);
     if (name === 'quests') return listFields({ questId: idField(), questName: textField() }, manualEdit ? ['questName'] : ['questId', 'questName']);

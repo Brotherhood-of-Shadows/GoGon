@@ -20,13 +20,13 @@ import { idsFrom, parseJsonColumn } from './servingRelations.js';
 import { GUIDE_POLICY } from '../../catalog/contracts/policy.js';
 import { fieldValueAt, setFieldValue, changedFieldPaths } from '../../catalog/fieldStates.js';
 
-export const ENTITY_KINDS = Object.freeze(['item', 'creature', 'realm', 'master_realm', 'relic', 'quest', 'relation']);
+export const ENTITY_KINDS = Object.freeze(['item', 'creature', 'realm', 'master_realm', 'relic', 'quest', 'shop', 'relation']);
 export const SOURCES = Object.freeze(['game_session', 'guide_baseline', 'manual_import']);
 export const RUN_MODES = Object.freeze(['observe_realm', 'item_frontier', 'guide_discovery', 'seed', 'promote', 'revert']);
 export const JOB_KINDS = Object.freeze(['observe_realm', 'item_frontier', 'guide_discovery']);
 // AC-CAT-013: bounded, code-owned reasons (joined with ',' in catalog_entities.incomplete_reason).
 export const INCOMPLETE_REASONS = Object.freeze(['guide_detail_missing', 'guide_detail_failed', 'required_field_missing', 'known_drop_unresolved', 'manual_field_incomplete']);
-const COMPLETENESS_KINDS = ['item', 'creature', 'realm', 'master_realm', 'relic', 'quest'];
+const COMPLETENESS_KINDS = ['item', 'creature', 'realm', 'master_realm', 'relic', 'quest', 'shop'];
 const DEPENDENT_RECHECK_LIMIT = 500;
 export const RELATION_TYPES = Object.freeze(['realm_creature', 'creature_drop']);
 export const MAX_PAYLOAD_BYTES = 16 * 1024;
@@ -115,9 +115,10 @@ const SCHEMAS = {
     },
     relic: { table: 'relics', natural: true, columns: { realm_id: field.id, name: field.name, details: field.json }, json: ['details'] },
     quest: { natural: true, columns: { realm_id: field.id, name: field.name, min_level: field.intOrNull, details: field.json }, json: ['details'] },
+    shop: { table: 'shops', columns: { id: field.id, name: field.text(256), imageUrl: field.text(512), realm_id: field.idOrNull, location: field.text(32), items: field.json }, json: ['items'] },
 };
 const RELATION_FIELDS = { realm_creature: ['realm_id', 'creature_id'], creature_drop: ['creature_id', 'item_id'] };
-const PROJECTION_ORDER = ['master_realm', 'realm', 'creature', 'item', 'relic', 'quest', 'relation'];
+const PROJECTION_ORDER = ['master_realm', 'realm', 'creature', 'item', 'relic', 'quest', 'shop', 'relation'];
 const EDIT_COLUMNS = {
     item: { name: 'name', rarity: 'rarity', imageUrl: 'imageUrl', stats: 'stats', enhancements: 'enhancements', crafting: 'crafting', droppedBy: 'droppedBy', setBonuses: 'setBonuses', setId: 'setId', setName: 'setName', guideSections: 'guideSections', details: 'details' },
     creature: { name: 'name', imageUrl: 'imageUrl', description: 'description', stats: 'stats', enhancements: 'enhancements', droppedItems: 'droppedItems', guideSections: 'guideSections' },
@@ -125,6 +126,7 @@ const EDIT_COLUMNS = {
     master_realm: { name: 'name', minLevel: 'min_level', imageUrl: 'imageUrl', realms: 'connected_realms' },
     relic: { name: 'name', realmId: 'realm_id', details: 'details' },
     quest: { name: 'name', realmId: 'realm_id', minLevel: 'min_level', details: 'details' },
+    shop: { name: 'name', imageUrl: 'imageUrl', realmId: 'realm_id', location: 'location', items: 'items' },
 };
 
 function entityKey(kind, p) {
@@ -358,6 +360,8 @@ export function createCatalogStore(db, { now = Date.now, invalidateCaches = clea
             const id = payload.id;
             steps.push(['UPDATE realms SET master_realm_id = NULL WHERE master_realm_id = ?', [id]]);
             steps.push(['DELETE FROM master_realms WHERE id = ?', [id]]);
+        } else if (kind === 'shop') {
+            steps.push(['DELETE FROM shops WHERE id = ?', [payload.id]]);
         }
         if (!dryRun) {
             for (const [sql, params] of steps) await q.query(sql, params);
@@ -420,6 +424,7 @@ export function createCatalogStore(db, { now = Date.now, invalidateCaches = clea
         if (kind === 'realm' && payload.master_realm_id != null && !(await exists('master_realms', payload.master_realm_id))) {
             return { ...payload, master_realm_id: null };
         }
+        if (kind === 'shop' && payload.realm_id != null && !(await exists('realms', payload.realm_id))) return { ...payload, realm_id: null };
         if (kind === 'relic' || kind === 'quest') return (await exists('realms', payload.realm_id)) ? payload : null;
         if (kind === 'relation') {
             const [a, b] = RELATION_FIELDS[payload.type];
@@ -500,7 +505,7 @@ export function createCatalogStore(db, { now = Date.now, invalidateCaches = clea
         if (run?.mode !== 'guide_discovery') return;
         const rows = await tx.query(
             `SELECT DISTINCT o.entity_kind, o.entity_key FROM catalog_run_observations ro JOIN catalog_observations o ON o.id = ro.observation_id
-             WHERE ro.run_id = ? AND o.entity_kind IN ('item', 'creature', 'realm', 'master_realm', 'relic', 'quest')`, [runId]);
+             WHERE ro.run_id = ? AND o.entity_kind IN ('item', 'creature', 'realm', 'master_realm', 'relic', 'quest', 'shop')`, [runId]);
         const next = new Date(now() + GUIDE_POLICY.detailRefreshAfterMs).toISOString();
         for (const r of rows) {
             const natural = r.entity_kind === 'relic' || r.entity_kind === 'quest';
@@ -610,7 +615,7 @@ export function createCatalogStore(db, { now = Date.now, invalidateCaches = clea
 
     async function servingCounts(q) {
         const out = {};
-        for (const table of ['master_realms', 'realms', 'creatures', 'items', 'relics', 'quests', 'realm_creatures', 'creature_drops', 'catalog_manual_entries']) {
+        for (const table of ['master_realms', 'realms', 'creatures', 'items', 'relics', 'quests', 'shops', 'realm_creatures', 'creature_drops', 'catalog_manual_entries']) {
             out[table] = Number((await q.query(`SELECT COUNT(*) AS n FROM ${table}`))[0].n);
         }
         return out;
@@ -637,7 +642,7 @@ export function createCatalogStore(db, { now = Date.now, invalidateCaches = clea
         const [g] = await q.query(`SELECT detail_status, detail_checked_at FROM catalog_guide_ids WHERE entity_kind = ? AND ${natural ? 'entity_key' : 'entity_id'} = ?`, [kind, natural ? key : Number(key)]);
         if (!g || g.detail_status === 'pending' || g.detail_status === 'missing') reasons.push('guide_detail_missing');
         else if (g.detail_status === 'failed') reasons.push('guide_detail_failed');
-        const table = { item: 'items', creature: 'creatures', realm: 'realms', master_realm: 'master_realms', relic: 'relics', quest: 'quests' }[kind];
+        const table = { item: 'items', creature: 'creatures', realm: 'realms', master_realm: 'master_realms', relic: 'relics', quest: 'quests', shop: 'shops' }[kind];
         const separator = String(key).indexOf(':');
         const [row] = natural
             ? await q.query(`SELECT * FROM ${table} WHERE realm_id = ? AND name = ? LIMIT 1`, [Number(String(key).slice(0, separator)), String(key).slice(separator + 1)])
@@ -665,6 +670,7 @@ export function createCatalogStore(db, { now = Date.now, invalidateCaches = clea
             if (!Array.isArray(parseJsonColumn(row.connections))) missing.push('stairways');
         }
         if (row && kind === 'master_realm' && !Array.isArray(parseJsonColumn(row.connected_realms))) missing.push('realms');
+        if (row && kind === 'shop' && !Array.isArray(parseJsonColumn(row.items))) missing.push('items');
         if (row && natural) {
             const details = parseJsonColumn(row.details);
             if (!details || typeof details !== 'object' || !Object.keys(details).length) missing.push('sections');
@@ -1048,6 +1054,7 @@ export function createCatalogStore(db, { now = Date.now, invalidateCaches = clea
             references.push({ kind: targetKind, id });
         };
         if (spec.natural && payload.realm_id !== Number(current.realm_id)) await ensure('realm', payload.realm_id);
+        if (kind === 'shop' && payload.realm_id != null) await ensure('realm', payload.realm_id);
         if (kind === 'realm' && payload.master_realm_id != null) await ensure('master_realm', payload.master_realm_id);
         const replaceRelations = async (field, type, parentColumn, childColumn, childKind, idField, nameField, existing) => {
             if (!Object.hasOwn(changes, field)) return;

@@ -15,7 +15,7 @@ test('live relic page yields location, label/value statistics and enhancements t
         { heading: 'Location', text: 'Kanarak Forest (Frenzy) (2,13)' },
         { heading: 'Statistics', text: 'Attack: 0; Defense: 0; Armour: 0; Damage: 0; HP: 0; Stamina: 250; Stamina Gain: 1; Gold Gain: 0; XP Gain: 0' },
         { heading: 'Enhancements', text: 'Protection: 10%; Protect Gold: 10%' },
-    ] });
+    ], stats: { attack: 0, defense: 0, armor: 0, damage: 0, hp: 0, stamina: 250, staminaGain: 1, goldGain: 0, xpGain: 0 } });
     const normalized = normalizeGuideRecord('relic', record, 600);
     assert.equal(normalized.entityKey, '7096:Kanarak Magic Circle');
 });
@@ -23,6 +23,7 @@ test('live relic page yields location, label/value statistics and enhancements t
 test('live quest page yields one section per stage with requirements, story, lowest level and first realm', () => {
     const record = parseQuestDetail(doc(page('guide-quest-live.html')), 160);
     assert.equal(record.name, 'Angry Bandits');
+    assert.deepEqual(record.rewards, { xp: 515, gold: 0 }, 'summed over the stages');
     assert.equal(record.minLevel, 1);
     assert.deepEqual([record.realmId, record.realmName], [9, 'Mountain Path']);
     assert.deepEqual(record.sections.map(section => section.heading), Array.from({ length: 9 }, (_, n) => `Stage ${n + 1}`));

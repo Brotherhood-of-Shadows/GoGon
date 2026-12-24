@@ -13,12 +13,12 @@ import { WARN, ERR } from '../app_modules/core.js';
 import { getConnection } from '../_gg_data/handler/gg_database.js';
 import {
     createCatalogReader, INCOMPLETE_REASON_LABELS, MAX_QUERY_LENGTH, BROWSE_FILTERS, BROWSE_PAGE_SIZE, MAX_BROWSE_PAGE, MAX_BROWSE_LEVEL,
-    normalizeBrowseFilters,
+    normalizeBrowseFilters, BROWSE_NUMBERS, CREATURE_RANKS, MAX_BROWSE_AMOUNT, browseSorts,
 } from '../catalog/catalogReader.js';
 
-const SUBCOMMANDS = Object.freeze({ item: 'item', creature: 'creature', realm: 'realm', 'master-realm': 'master_realm', relic: 'relic', quest: 'quest' });
-const LABELS = Object.freeze({ item: 'Item', creature: 'Creature', realm: 'Realm', master_realm: 'Master realm', relic: 'Relic', quest: 'Quest' });
-const KIND_PATTERN = 'item|creature|realm|master_realm|relic|quest';
+const SUBCOMMANDS = Object.freeze({ item: 'item', creature: 'creature', realm: 'realm', 'master-realm': 'master_realm', relic: 'relic', quest: 'quest', shop: 'shop' });
+const LABELS = Object.freeze({ item: 'Item', creature: 'Creature', realm: 'Realm', master_realm: 'Master realm', relic: 'Relic', quest: 'Quest', shop: 'Shop' });
+const KIND_PATTERN = 'item|creature|realm|master_realm|relic|quest|shop';
 const VALUE = new RegExp(`^(${KIND_PATTERN}):([1-9]\\d{0,17})$`);
 const CUSTOM_ID = new RegExp(`^guide:(?:go:([0-3])|open:(${KIND_PATTERN}):([1-9]\\d{0,17})|stage:([1-9]\\d{0,17}):([1-9]\\d?)|share:(${KIND_PATTERN}):([1-9]\\d{0,17}):(0|[1-9]\\d?))$`);
 const AUTOCOMPLETE_DEADLINE_MS = 2500;
@@ -39,10 +39,10 @@ export const MESSAGES = Object.freeze({
 });
 
 const RARITY_COLORS = { common: 0xffffff, rare: 0x00cccc, unique: 0xcc00cc, legendary: 0xffcc00, epic: 0x00cc00, crystalline: 0xfa9221, 'super elite': 0xcc0000 };
-const KIND_COLORS = { item: 0x2f6fde, creature: 0xb04a4a, realm: 0x3f9e5a, master_realm: 0x2e7d6e, relic: 0x8e6cc4, quest: 0xd59a2c };
+const KIND_COLORS = { item: 0x2f6fde, creature: 0xb04a4a, realm: 0x3f9e5a, master_realm: 0x2e7d6e, relic: 0x8e6cc4, quest: 0xd59a2c, shop: 0xc7a24a };
 const STAT_LABELS = { attack: 'Attack', defense: 'Defense', armor: 'Armor', damage: 'Damage', hp: 'HP', xpGain: 'XP Gain', stamina: 'Stamina', staminaGain: 'Stamina Gain', goldGain: 'Gold Gain', gold: 'Gold', xp: 'XP' };
-const RELATION_LABELS = { droppedBy: 'Dropped by', setPieces: 'Set pieces', drops: 'Drops', realms: 'Realms', creatures: 'Creatures', quests: 'Quests', relics: 'Relics', stairways: 'Stairways' };
-const RELATION_ORDER = { item: ['droppedBy', 'setPieces'], creature: ['drops', 'realms'], realm: ['creatures', 'quests', 'relics', 'stairways'], master_realm: ['realms'], relic: [], quest: [] };
+const RELATION_LABELS = { droppedBy: 'Dropped by', setPieces: 'Set pieces', drops: 'Drops', realms: 'Realms', creatures: 'Creatures', quests: 'Quests', relics: 'Relics', stairways: 'Stairways', items: 'Items' };
+const RELATION_ORDER = { item: ['droppedBy', 'setPieces'], creature: ['drops', 'realms'], realm: ['creatures', 'quests', 'relics', 'stairways'], master_realm: ['realms'], relic: [], quest: [], shop: ['items'] };
 
 const truncate = (text, max) => { const value = String(text ?? ''); return value.length <= max ? value : `${value.slice(0, max - 1)}…`; };
 const md = value => escapeMarkdown(String(value ?? ''));
@@ -51,7 +51,7 @@ const signed = value => `${value >= 0 ? '+' : ''}${value}`;
 /** The /guide slash command: one subcommand per catalog kind, each with an autocompleted name. */
 export const guideCommand = new SlashCommandBuilder()
     .setName('guide')
-    .setDescription('Look up items, creatures, realms, relics and quests in the GoGon catalog.');
+    .setDescription('Look up items, creatures, realms, relics, quests and shops in the GoGon catalog.');
 for (const [sub, kind] of Object.entries(SUBCOMMANDS)) {
     guideCommand.addSubcommand(command => command.setName(sub).setDescription(`Find a ${LABELS[kind].toLowerCase()} in the catalog.`)
         .addStringOption(option => option.setName('name').setDescription(`${LABELS[kind]} name`).setRequired(true).setAutocomplete(true).setMaxLength(100)));
@@ -63,28 +63,42 @@ for (const [sub, kind] of Object.entries(SUBCOMMANDS)) {
 // are integers.
 const MIN_LEVEL = { name: 'min-level', key: 'minLevel', type: 'level', description: 'Lowest level to include' };
 const MAX_LEVEL = { name: 'max-level', key: 'maxLevel', type: 'level', description: 'Highest level to include' };
+const SORT_LABELS = { level: 'Level', name: 'Name', realm: 'Realm' };
+const sortLabel = (kind, key) => SORT_LABELS[key] ?? BROWSE_NUMBERS[kind][key].label;
+const common = kind => [
+    { name: 'text', key: 'text', type: 'search', description: 'Any words on the page: enhancement, skill, drop, reward' },
+    { name: 'sort', key: 'sort', type: 'choice', description: 'What to sort by', choices: browseSorts(kind).map(key => ({ name: sortLabel(kind, key), value: key })) },
+    { name: 'order', key: 'order', type: 'choice', description: 'Stats start highest first, the rest lowest first', choices: [{ name: 'Highest first', value: 'desc' }, { name: 'Lowest first', value: 'asc' }] },
+    ...(Object.keys(BROWSE_NUMBERS[kind]).length ? [
+        { name: 'min-value', key: 'minValue', type: 'amount', description: 'Lowest value of the stat you sort by' },
+        { name: 'max-value', key: 'maxValue', type: 'amount', description: 'Highest value of the stat you sort by' }] : []),
+];
 export const BROWSE = Object.freeze({
     item: { code: 'i', plural: 'Items', options: [
         { name: 'rarity', key: 'rarity', type: 'text', description: 'Item rarity, e.g. Epic' },
-        { name: 'type', key: 'type', type: 'text', description: 'Item type, e.g. Helmet' }, MIN_LEVEL, MAX_LEVEL] },
-    creature: { code: 'c', plural: 'Creatures', options: [{ name: 'class', key: 'class', type: 'text', description: 'Creature class, e.g. Beast' }, MIN_LEVEL, MAX_LEVEL] },
-    realm: { code: 'r', plural: 'Realms', options: [{ name: 'master-realm', key: 'masterRealm', type: 'ref', ref: 'master_realm', description: 'Only realms of this master realm' }, MIN_LEVEL, MAX_LEVEL] },
-    master_realm: { code: 'm', plural: 'Master realms', options: [MIN_LEVEL, MAX_LEVEL] },
-    relic: { code: 'l', plural: 'Relics', options: [{ name: 'realm', key: 'realm', type: 'ref', ref: 'realm', description: 'Only relics in this realm' }] },
-    quest: { code: 'q', plural: 'Quests', options: [{ name: 'realm', key: 'realm', type: 'ref', ref: 'realm', description: 'Only quests in this realm' }, MIN_LEVEL, MAX_LEVEL] },
+        { name: 'type', key: 'type', type: 'text', description: 'Item type, e.g. Helmet' }, MIN_LEVEL, MAX_LEVEL, ...common('item')] },
+    creature: { code: 'c', plural: 'Creatures', options: [{ name: 'class', key: 'class', type: 'text', description: 'Creature class, e.g. Beast' }, MIN_LEVEL, MAX_LEVEL,
+        { name: 'type', key: 'rank', type: 'choice', description: 'Champion, Elite, Titan...', choices: CREATURE_RANKS.map(rank => ({ name: rank, value: rank })) }, ...common('creature')] },
+    realm: { code: 'r', plural: 'Realms', options: [{ name: 'master-realm', key: 'masterRealm', type: 'ref', ref: 'master_realm', description: 'Only realms of this master realm' }, MIN_LEVEL, MAX_LEVEL, ...common('realm')] },
+    master_realm: { code: 'm', plural: 'Master realms', options: [MIN_LEVEL, MAX_LEVEL, ...common('master_realm')] },
+    relic: { code: 'l', plural: 'Relics', options: [{ name: 'realm', key: 'realm', type: 'ref', ref: 'realm', description: 'Only relics in this realm' }, ...common('relic')] },
+    quest: { code: 'q', plural: 'Quests', options: [{ name: 'realm', key: 'realm', type: 'ref', ref: 'realm', description: 'Only quests in this realm' }, MIN_LEVEL, MAX_LEVEL, ...common('quest')] },
+    shop: { code: 's', plural: 'Shops', options: [{ name: 'realm', key: 'realm', type: 'ref', ref: 'realm', description: 'Only shops in this realm' }, ...common('shop')] },
 });
 const KIND_BY_CODE = Object.freeze(Object.fromEntries(Object.entries(BROWSE).map(([kind, spec]) => [spec.code, kind])));
-const BROWSE_ID = /^guide:(b|bs):([icrmlq]):([1-9]\d{0,3}):([^:]*)$/;
-const FIELD = { id: /^[1-9]\d{0,17}$/, level: /^(?:0|[1-9]\d{0,6})$/ };
+const BROWSE_ID = /^guide:(b|bs):([icrmlqs]):([1-9]\d{0,3}):([^:]*)$/;
+const FIELD = { id: /^[1-9]\d{0,17}$/, level: /^(?:0|[1-9]\d{0,6})$/, amount: /^(?:0|[1-9]\d{0,12})$/ };
 const ESCAPED = { '%': '%25', ';': '%3B', ':': '%3A' };
 
 guideCommand.addSubcommandGroup(group => {
     group.setName('browse').setDescription('List catalog entries by filters, 10 per page.');
     for (const [sub, kind] of Object.entries(SUBCOMMANDS)) {
         group.addSubcommand(command => {
-            command.setName(sub).setDescription(`List ${BROWSE[kind].plural.toLowerCase()} in the catalog, filtered and sorted by level.`);
+            command.setName(sub).setDescription(`List ${BROWSE[kind].plural.toLowerCase()} in the catalog, filtered and sorted.`);
             for (const option of BROWSE[kind].options) {
-                if (option.type === 'level') command.addIntegerOption(o => o.setName(option.name).setDescription(option.description).setMinValue(0).setMaxValue(MAX_BROWSE_LEVEL));
+                if (option.type === 'level' || option.type === 'amount') command.addIntegerOption(o => o.setName(option.name).setDescription(option.description).setMinValue(0).setMaxValue(option.type === 'level' ? MAX_BROWSE_LEVEL : MAX_BROWSE_AMOUNT));
+                else if (option.type === 'choice') command.addStringOption(o => o.setName(option.name).setDescription(option.description).addChoices(...option.choices));
+                else if (option.type === 'search') command.addStringOption(o => o.setName(option.name).setDescription(option.description).setMaxLength(40));
                 else command.addStringOption(o => o.setName(option.name).setDescription(option.description).setAutocomplete(true).setMaxLength(100));
             }
             return command;
@@ -106,7 +120,7 @@ export function encodeBrowseId(action, kind, filters, page) {
         if (value === undefined || value === null) return '';
         return type === 'text' ? String(value).replace(/[%;:]/g, ch => ESCAPED[ch]) : String(value);
     });
-    const id = `guide:${action}:${BROWSE[kind].code}:${page}:${fields.join(';')}`;
+    const id = `guide:${action}:${BROWSE[kind].code}:${page}:${fields.join(';').replace(/;+$/, '')}`;
     return id.length <= 100 ? id : null;
 }
 
@@ -121,15 +135,16 @@ export function decodeBrowseId(customId) {
     const page = Number(m[3]);
     const fields = m[4].split(';');
     const spec = BROWSE_FILTERS[kind];
-    if (fields.length !== spec.length || page > MAX_BROWSE_PAGE) return null;
+    if (fields.length > spec.length || page > MAX_BROWSE_PAGE) return null;
     const filters = {};
     for (const [i, { key, type }] of spec.entries()) {
-        const raw = fields[i];
+        const raw = fields[i] ?? '';
         if (raw === '') continue;
         if (type === 'text') {
             if (/%(?!25|3B|3A)/.test(raw)) return null;
             filters[key] = raw.replace(/%(25|3B|3A)/g, code => ({ '%25': '%', '%3B': ';', '%3A': ':' })[code]);
-        } else if (FIELD[type].test(raw) && Number.isSafeInteger(Number(raw))) filters[key] = Number(raw);
+        } else if (type === 'choice') filters[key] = raw;
+        else if (FIELD[type].test(raw) && Number.isSafeInteger(Number(raw))) filters[key] = Number(raw);
         else return null;
     }
     try {
@@ -143,13 +158,22 @@ function filterSummary(list) {
     const parts = [];
     for (const option of BROWSE[list.kind].options) {
         const value = list.filters[option.key];
-        if (value === undefined || option.type === 'level') continue;
+        if (value === undefined || ['level', 'amount'].includes(option.type) || ['sort', 'order'].includes(option.key)) continue;
+        if (option.type === 'search') { parts.push(`“${value}”`); continue; }
         parts.push(option.type === 'ref' ? `${LABELS[option.ref]}: ${list.filterNames?.[option.key] ?? `#${value}`}` : String(value));
     }
     const { minLevel, maxLevel } = list.filters;
     if (minLevel !== undefined && maxLevel !== undefined) parts.push(minLevel === maxLevel ? `Level ${minLevel}` : `Level ${minLevel}–${maxLevel}`);
     else if (minLevel !== undefined) parts.push(`Level ${minLevel}+`);
     else if (maxLevel !== undefined) parts.push(`Level up to ${maxLevel}`);
+    const { sort, order, minValue, maxValue } = list.filters;
+    if (sort || order) {
+        const stat = Boolean(BROWSE_NUMBERS[list.kind][sort]);
+        const label = sortLabel(list.kind, sort ?? browseSorts(list.kind)[0]);
+        if (minValue !== undefined) parts.push(`${label} from ${minValue.toLocaleString('en-US')}`);
+        if (maxValue !== undefined) parts.push(`${label} up to ${maxValue.toLocaleString('en-US')}`);
+        parts.push(`Sorted by ${label}, ${(order ?? (stat ? 'desc' : 'asc')) === 'desc' ? 'highest' : 'lowest'} first`);
+    }
     return parts.length ? parts.map(part => md(truncate(part, 100))).join(' • ') : 'All entries';
 }
 
@@ -162,7 +186,7 @@ export function renderBrowse(list, { shared = false } = {}) {
     const spec = BROWSE[list.kind];
     const offset = (list.page - 1) * BROWSE_PAGE_SIZE;
     const lines = list.entries.slice(0, BROWSE_PAGE_SIZE).map((entry, i) => `**${offset + i + 1}.** ${md(truncate(entry.name, 100))}`
-        + `${entry.hint ? ` — ${md(entry.hint)}` : ''}${entry.incomplete ? ' • ⚠️ Incomplete' : ''}`);
+        + `${entry.hint ? ` — ${md(entry.hint)}` : ''}${entry.value ? ` • **${md(entry.value)}**` : ''}${entry.incomplete ? ' • ⚠️ Incomplete' : ''}`);
     const prev = encodeBrowseId('b', list.kind, list.filters, Math.max(1, list.page - 1));
     const next = encodeBrowseId('b', list.kind, list.filters, Math.min(list.pages, list.page + 1));
     const share = encodeBrowseId('bs', list.kind, list.filters, list.page);
@@ -184,7 +208,7 @@ export function renderBrowse(list, { shared = false } = {}) {
         type: ComponentType.StringSelect, custom_id: 'guide:bo', placeholder: 'Open an entry',
         options: list.entries.slice(0, BROWSE_PAGE_SIZE).map(entry => ({
             label: truncate(entry.name, 100), value: `${entry.kind}:${entry.id}`,
-            ...(entry.hint || entry.incomplete ? { description: truncate([entry.hint, entry.incomplete ? '⚠️ Incomplete' : null].filter(Boolean).join(' • '), 100) } : {}),
+            ...(entry.hint || entry.value || entry.incomplete ? { description: truncate([entry.value, entry.hint, entry.incomplete ? '⚠️ Incomplete' : null].filter(Boolean).join(' • '), 100) } : {}),
         })),
     }] }];
     const buttons = [];
@@ -303,6 +327,7 @@ function kindBody(card, stage) {
         relationField('quests', { minLevel: true });
         relationField('relics');
         relationField('stairways');
+        add('Map', card.places?.map(md).join('\n'));
     } else if (card.kind === 'master_realm') {
         subtitle = card.minLevel != null ? `Level ${card.minLevel}` : null;
         relationField('realms', { minLevel: true });
@@ -313,6 +338,11 @@ function kindBody(card, stage) {
         subtitle = ['Quest', card.realm?.name, card.minLevel != null ? `Level ${card.minLevel}` : null].filter(Boolean).map(md).join(' • ');
         const current = card.stages[stage - 1];
         text = current ? stageText(current, stage, card.stages.length) : 'No stages recorded yet.';
+        add('Prerequisites', card.prerequisites ? md(card.prerequisites) : null);
+        add('Total reward', [['XP', card.rewards?.xp], ['Gold', card.rewards?.gold]].filter(([, amount]) => amount).map(([unit, amount]) => `${amount.toLocaleString('en-US')} ${unit}`).join('\n'));
+    } else if (card.kind === 'shop') {
+        subtitle = ['Shop', card.realm?.name, card.location ? `(${card.location})` : null].filter(Boolean).map(md).join(' • ');
+        text = card.prices.length ? truncate(card.prices.map(md).join('\n'), 3500) : 'No items recorded yet.';
     }
     return { subtitle, text, fields };
 }
@@ -368,7 +398,7 @@ export function renderCard(card, { stage = 1, shared = false } = {}) {
         buttons.push({ type: ComponentType.Button, style: ButtonStyle.Secondary, label: '◀ Stage', custom_id: `guide:stage:${card.id}:${Math.max(1, currentStage - 1)}`, disabled: currentStage <= 1 });
         buttons.push({ type: ComponentType.Button, style: ButtonStyle.Secondary, label: 'Stage ▶', custom_id: `guide:stage:${card.id}:${Math.min(stageCount, currentStage + 1)}`, disabled: currentStage >= stageCount });
     }
-    const link = card.kind === 'realm' ? card.masterRealm : ['relic', 'quest'].includes(card.kind) ? card.realm : null;
+    const link = card.kind === 'realm' ? card.masterRealm : ['relic', 'quest', 'shop'].includes(card.kind) ? card.realm : null;
     if (link?.known) buttons.push({ type: ComponentType.Button, style: ButtonStyle.Secondary, label: truncate(`${LABELS[link.kind]}: ${link.name}`, 80), custom_id: `guide:open:${link.kind}:${link.id}` });
     if (!shared) buttons.push({ type: ComponentType.Button, style: ButtonStyle.Primary, label: 'Share', custom_id: `guide:share:${card.kind}:${card.id}:${currentStage}` });
     if (buttons.length) components.push({ type: ComponentType.ActionRow, components: buttons });
@@ -464,7 +494,7 @@ export function createGuideHandlers({
         try {
             if (kind && isBrowse(interaction)) {
                 const focused = interaction.options.getFocused(true);
-                const option = BROWSE[kind].options.find(o => o.name === focused?.name && o.type !== 'level');
+                const option = BROWSE[kind].options.find(o => o.name === focused?.name && ['text', 'ref'].includes(o.type));
                 if (option) {
                     what = `browse ${kind} ${option.name}`;
                     choices = await withDeadline(browseChoices(kind, option, String(focused.value ?? '').slice(0, MAX_QUERY_LENGTH)), autocompleteDeadlineMs);
@@ -486,13 +516,14 @@ export function createGuideHandlers({
     async function browseFilters(kind, interaction, reader) {
         const filters = {};
         for (const option of BROWSE[kind].options) {
-            if (option.type === 'level') {
+            if (option.type === 'level' || option.type === 'amount') {
                 const value = interaction.options.getInteger(option.name);
                 if (Number.isSafeInteger(value)) filters[option.key] = value;
                 continue;
             }
             const typed = String(interaction.options.getString(option.name) ?? '').trim();
             if (!typed) continue;
+            if (option.type === 'choice' || option.type === 'search') { filters[option.key] = typed; continue; }
             const shown = md(truncate(typed, 64));
             if (option.type === 'text') {
                 const stored = typed.length <= 64 ? await reader.resolveFilterValue(kind, option.key, typed) : null;
@@ -511,6 +542,7 @@ export function createGuideHandlers({
             if (matches.length > 1) return `Several ${refLabel}s are named “${shown}”; pick one from the list.`;
             filters[option.key] = matches[0].id;
         }
+        if ((filters.minValue !== undefined || filters.maxValue !== undefined) && !BROWSE_NUMBERS[kind][filters.sort]) return 'Choose a stat in `sort` to use `min-value` or `max-value`.';
         return filters;
     }
 

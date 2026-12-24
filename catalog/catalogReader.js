@@ -5,7 +5,7 @@
 // game or guide.fallensword.com, and no provenance, run or Guide-attempt state leaves this module.
 import { CatalogError } from '../_gg_data/handler/catalogStore.js';
 
-export const BROWSE_KINDS = Object.freeze(['item', 'creature', 'realm', 'master_realm', 'relic', 'quest']);
+export const BROWSE_KINDS = Object.freeze(['item', 'creature', 'realm', 'master_realm', 'relic', 'quest', 'shop']);
 export const MAX_SEARCH_RESULTS = 25;
 export const MAX_RELATED = 25;
 export const MAX_QUERY_LENGTH = 64;
@@ -30,6 +30,7 @@ export const SERVING = Object.freeze({
     master_realm: { table: 'master_realms', list: ['id', 'name'], detail: ['id', 'name', 'min_level', 'imageUrl', 'connected_realms'], json: ['connected_realms'] },
     relic: { table: 'relics', list: ['id', 'name', 'realm_id'], detail: ['id', 'name', 'realm_id', 'details'], json: ['details'], natural: true },
     quest: { table: 'quests', list: ['id', 'name', 'realm_id', 'min_level'], detail: ['id', 'name', 'realm_id', 'min_level', 'details'], json: ['details'], natural: true },
+    shop: { table: 'shops', list: ['id', 'name', 'realm_id'], detail: ['id', 'name', 'imageUrl', 'realm_id', 'location', 'items'], json: ['items'] },
 });
 const INT_COLUMNS = new Set(['id', 'min_level', 'master_realm_id', 'setId', 'realm_id']);
 
@@ -132,6 +133,7 @@ function searchHint(kind, row) {
         master_realm: [level(row.min_level)],
         relic: [text(row.realm_name)],
         quest: [text(row.realm_name), level(row.min_level)],
+        shop: [text(row.realm_name)],
     }[kind];
     return parts.filter(Boolean).join(' • ').slice(0, 100);
 }
@@ -143,29 +145,60 @@ export const MAX_BROWSE_LEVEL = 1_000_000;
 const MAX_FILTER_TEXT = 64;
 
 const LEVELS = [{ key: 'minLevel', type: 'level' }, { key: 'maxLevel', type: 'level' }];
+
+// A whole number inside a JSON text column; NULL for anything else, so no stored row can fail a list.
+const jsonNumber = (column, path) => `CASE WHEN JSON_VALID(${column}) THEN CASE WHEN JSON_TYPE(JSON_EXTRACT(${column}, '$.${path}')) = 'INTEGER' THEN JSON_VALUE(${column}, '$.${path}' RETURNING SIGNED) END END`;
+const STAT_NAMES = { attack: 'Attack', defense: 'Defense', armor: 'Armor', damage: 'Damage', hp: 'HP', xpGain: 'XP Gain', stamina: 'Stamina', staminaGain: 'Stamina Gain', goldGain: 'Gold Gain' };
+const RANGE_NAMES = { xp: 'XP', gold: 'Gold', attack: 'Attack', defense: 'Defense', armor: 'Armor', damage: 'Damage', hp: 'HP' };
+const numbers = (names, sql) => Object.fromEntries(Object.entries(names).map(([key, label]) => [key, { label, sql: sql(key) }]));
+/** The stored numbers each kind can be sorted by; `level` and `name` are added where they apply.
+ * Creature stats are ranges and sort by their highest value. */
+export const BROWSE_NUMBERS = Object.freeze({
+    item: numbers(STAT_NAMES, key => jsonNumber('s.stats', key)),
+    creature: numbers(RANGE_NAMES, key => jsonNumber('s.stats', `${key}.max`)),
+    realm: {}, master_realm: {}, shop: {},
+    relic: numbers(STAT_NAMES, key => jsonNumber('s.details', `stats.${key}`)),
+    quest: numbers({ xp: 'XP reward', gold: 'Gold reward' }, key => jsonNumber('s.details', `rewards.${key}`)),
+});
+// The Guide names a creature's rank only in its name: "(Champion)", "(Dragon LE)", "(Xmas Titan)".
+const RANKS = { Champion: ['%(Champion)'], Elite: ['%(Elite)'], 'Super Elite': ['%(Super Elite)'], Legendary: ['%(Legendary)', '% LE)', '%(LE)'], Titan: ['%Titan)'] };
+const rankSql = patterns => `(${patterns.map(pattern => `s.name LIKE '${pattern}'`).join(' OR ')})`;
+const RANK_SQL = { ...Object.fromEntries(Object.entries(RANKS).map(([rank, patterns]) => [rank, rankSql(patterns)])), Normal: `NOT ${rankSql(Object.values(RANKS).flat())}` };
+export const CREATURE_RANKS = Object.freeze(['Normal', ...Object.keys(RANKS)]);
+const SORTED_BY_REALM = new Set(['relic', 'shop']);
+export const browseSorts = kind => [SORTED_BY_REALM.has(kind) ? 'realm' : 'level', 'name', ...Object.keys(BROWSE_NUMBERS[kind])];
+// Added after each kind's own filters: any stored text, the order, and bounds on the sorted number.
+const common = kind => [{ key: 'text', type: 'text' }, { key: 'sort', type: 'choice', values: browseSorts(kind) }, { key: 'order', type: 'choice', values: ['asc', 'desc'] },
+    ...(Object.keys(BROWSE_NUMBERS[kind]).length ? [{ key: 'minValue', type: 'amount' }, { key: 'maxValue', type: 'amount' }] : [])];
+export const MAX_BROWSE_AMOUNT = 1e12;
 /** Each kind's browse filters, in the order list state encodes them. */
 export const BROWSE_FILTERS = Object.freeze({
-    item: Object.freeze([{ key: 'rarity', type: 'text' }, { key: 'type', type: 'text' }, ...LEVELS]),
-    creature: Object.freeze([{ key: 'class', type: 'text' }, ...LEVELS]),
-    realm: Object.freeze([{ key: 'masterRealm', type: 'id' }, ...LEVELS]),
-    master_realm: Object.freeze([...LEVELS]),
-    relic: Object.freeze([{ key: 'realm', type: 'id' }]),
-    quest: Object.freeze([{ key: 'realm', type: 'id' }, ...LEVELS]),
+    item: Object.freeze([{ key: 'rarity', type: 'text' }, { key: 'type', type: 'text' }, ...LEVELS, ...common('item')]),
+    creature: Object.freeze([{ key: 'class', type: 'text' }, ...LEVELS, { key: 'rank', type: 'choice', values: CREATURE_RANKS }, ...common('creature')]),
+    realm: Object.freeze([{ key: 'masterRealm', type: 'id' }, ...LEVELS, ...common('realm')]),
+    master_realm: Object.freeze([...LEVELS, ...common('master_realm')]),
+    relic: Object.freeze([{ key: 'realm', type: 'id' }, ...common('relic')]),
+    quest: Object.freeze([{ key: 'realm', type: 'id' }, ...LEVELS, ...common('quest')]),
+    shop: Object.freeze([{ key: 'realm', type: 'id' }, ...common('shop')]),
 });
 
 // Code-owned SQL per kind: `match` fragments take exactly one bound value; `values` are the
 // columns whose distinct stored values autocomplete text filters. Item type/level and creature
-// class/level come from migration 023's indexed virtual columns.
+// class/level come from migration 023's indexed virtual columns. `text` lists the columns the text
+// filter reads.
+// shortcut: the text filter and number sorts read every row of the kind; index them if a list gets slow.
 const BROWSE_SQL = Object.freeze({
-    item: { cols: 's.id, s.name, s.rarity, s.stats', from: 'items s', level: 's.stat_level',
+    item: { cols: 's.id, s.name, s.rarity, s.stats', from: 'items s', level: 's.stat_level', text: 's.name, s.setName, s.enhancements, s.droppedBy, s.guideSections',
         match: { rarity: 's.rarity = ?', type: 's.stat_type = ?' }, values: { rarity: ['items', 'rarity'], type: ['items', 'stat_type'] } },
-    creature: { cols: 's.id, s.name, s.stats', from: 'creatures s', level: 's.stat_level',
+    creature: { cols: 's.id, s.name, s.stats', from: 'creatures s', level: 's.stat_level', text: 's.name, s.description, s.enhancements, s.droppedItems, s.guideSections',
         match: { class: 's.stat_class = ?' }, values: { class: ['creatures', 'stat_class'] } },
-    realm: { cols: 's.id, s.name, s.min_level', from: 'realms s', level: 's.min_level', match: { masterRealm: 's.master_realm_id = ?' }, refs: { masterRealm: 'master_realms' } },
-    master_realm: { cols: 's.id, s.name, s.min_level', from: 'master_realms s', level: 's.min_level', match: {} },
-    relic: { cols: 's.id, s.name, s.realm_id, r.name AS realm_name', from: 'relics s LEFT JOIN realms r ON r.id = s.realm_id', level: null,
-        match: { realm: 's.realm_id = ?' }, refs: { realm: 'realms' }, order: 'r.name IS NULL, r.name, s.name, s.id' },
-    quest: { cols: 's.id, s.name, s.realm_id, s.min_level, r.name AS realm_name', from: 'quests s LEFT JOIN realms r ON r.id = s.realm_id', level: 's.min_level',
+    realm: { cols: 's.id, s.name, s.min_level', from: 'realms s', level: 's.min_level', text: 's.name, s.shops, s.map_objects', match: { masterRealm: 's.master_realm_id = ?' }, refs: { masterRealm: 'master_realms' } },
+    master_realm: { cols: 's.id, s.name, s.min_level', from: 'master_realms s', level: 's.min_level', text: 's.name, s.connected_realms', match: {} },
+    relic: { cols: 's.id, s.name, s.realm_id, r.name AS realm_name', from: 'relics s LEFT JOIN realms r ON r.id = s.realm_id', level: null, text: 's.name, s.details',
+        match: { realm: 's.realm_id = ?' }, refs: { realm: 'realms' } },
+    shop: { cols: 's.id, s.name, s.realm_id, r.name AS realm_name', from: 'shops s LEFT JOIN realms r ON r.id = s.realm_id', level: null, text: 's.name, s.items',
+        match: { realm: 's.realm_id = ?' }, refs: { realm: 'realms' } },
+    quest: { cols: 's.id, s.name, s.realm_id, s.min_level, r.name AS realm_name', from: 'quests s LEFT JOIN realms r ON r.id = s.realm_id', level: 's.min_level', text: 's.name, s.details',
         match: { realm: 's.realm_id = ?' }, refs: { realm: 'realms' } },
 });
 
@@ -181,17 +214,21 @@ const invalidFilter = (key, message) => new CatalogError('invalid', message, { f
 export function normalizeBrowseFilters(kind, filters = {}) {
     validKind(kind);
     if (!filters || typeof filters !== 'object' || Array.isArray(filters)) throw invalidFilter('filters', 'Filters must be an object.');
-    const allowed = new Map(BROWSE_FILTERS[kind].map(filter => [filter.key, filter.type]));
+    const allowed = new Map(BROWSE_FILTERS[kind].map(filter => [filter.key, filter]));
     const out = {};
     for (const [key, value] of Object.entries(filters)) {
         if (value === undefined || value === null) continue;
-        const type = allowed.get(key);
+        const { type, values } = allowed.get(key) ?? {};
         if (!type) throw invalidFilter(key, 'Unknown filter.');
         if (type === 'text' && !(typeof value === 'string' && value.length >= 1 && value.length <= MAX_FILTER_TEXT && !CONTROL_CHARS.test(value))) throw invalidFilter(key, `Filter text must be 1-${MAX_FILTER_TEXT} characters.`);
         if (type === 'id' && !(Number.isSafeInteger(value) && value >= 1)) throw invalidFilter(key, 'ID must be a positive integer.');
         if (type === 'level' && !(Number.isSafeInteger(value) && value >= 0 && value <= MAX_BROWSE_LEVEL)) throw invalidFilter(key, `Level must be 0-${MAX_BROWSE_LEVEL}.`);
+        if (type === 'choice' && !values.includes(value)) throw invalidFilter(key, 'Unknown choice.');
+        if (type === 'amount' && !(Number.isSafeInteger(value) && value >= 0 && value <= MAX_BROWSE_AMOUNT)) throw invalidFilter(key, `Value must be 0-${MAX_BROWSE_AMOUNT}.`);
         out[key] = value;
     }
+    if ((out.minValue !== undefined || out.maxValue !== undefined) && !BROWSE_NUMBERS[kind][out.sort]) throw invalidFilter('sort', 'A minimum or maximum value needs a stat to sort by.');
+    if (out.minValue !== undefined && out.maxValue !== undefined && out.minValue > out.maxValue) [out.minValue, out.maxValue] = [out.maxValue, out.minValue];
     if (out.minLevel !== undefined && out.maxLevel !== undefined && out.minLevel > out.maxLevel) [out.minLevel, out.maxLevel] = [out.maxLevel, out.minLevel];
     return out;
 }
@@ -204,10 +241,24 @@ function browseWhere(kind, filters) {
         if (filters[key] === undefined) continue;
         if (key === 'minLevel') clauses.push(`${sql.level} >= ?`);
         else if (key === 'maxLevel') clauses.push(`${sql.level} <= ?`);
+        else if (key === 'minValue') clauses.push(`${BROWSE_NUMBERS[kind][filters.sort].sql} >= ?`);
+        else if (key === 'maxValue') clauses.push(`${BROWSE_NUMBERS[kind][filters.sort].sql} <= ?`);
+        else if (key === 'text') { clauses.push(`LOWER(CONCAT_WS(' ', ${sql.text})) LIKE ? ESCAPE '!'`); params.push(likePattern(filters.text.trim().toLowerCase())); continue; }
+        else if (key === 'rank') { clauses.push(RANK_SQL[filters.rank]); continue; }
+        else if (key === 'sort' || key === 'order') continue;
         else clauses.push(sql.match[key]);
         params.push(filters[key]);
     }
     return { where: clauses.join(' AND '), params };
+}
+
+// Numbers list highest first unless asked otherwise; levels, names and realms lowest first. Entries
+// without a value come last either way.
+function browseOrder(kind, { sort, order }) {
+    const number = BROWSE_NUMBERS[kind][sort]?.sql;
+    const column = number ?? (sort === 'name' ? 's.name' : SORTED_BY_REALM.has(kind) ? 'r.name' : BROWSE_SQL[kind].level);
+    const direction = (order ?? (number ? 'desc' : 'asc')).toUpperCase();
+    return `${column} IS NULL, ${column} ${direction}, s.name, s.id`;
 }
 
 function valueColumn(kind, key) {
@@ -224,6 +275,7 @@ const SEARCH_SQL = Object.freeze({
     master_realm: { cols: 's.id, s.name, s.min_level', from: 'master_realms s' },
     relic: { cols: 's.id, s.name, r.name AS realm_name', from: 'relics s LEFT JOIN realms r ON r.id = s.realm_id' },
     quest: { cols: 's.id, s.name, s.min_level, r.name AS realm_name', from: 'quests s LEFT JOIN realms r ON r.id = s.realm_id' },
+    shop: { cols: 's.id, s.name, r.name AS realm_name', from: 'shops s LEFT JOIN realms r ON r.id = s.realm_id' },
 });
 
 /**
@@ -313,6 +365,7 @@ export function createCatalogReader({ db }) {
                     const [master] = await db.query('SELECT id, name FROM master_realms WHERE id = ?', [f.master_realm_id]);
                     return master ? entry('master_realm', master.id, master.name) : null;
                 })(),
+                places: asArray(f.map_objects).filter(place => text(place?.name) && int(place.x) !== null && int(place.y) !== null).slice(0, 60).map(place => `${text(place.name)} (${int(place.x)}, ${int(place.y)})`),
                 shops: asArray(f.shops).map(shop => text(shop?.shopName)).filter(Boolean).slice(0, 50),
                 relations: {
                     creatures: await relation('realmCreatures', [f.id]),
@@ -332,7 +385,16 @@ export function createCatalogReader({ db }) {
             return { realm: await realmRef(f.realm_id), sections: sections(f.details) };
         },
         async quest(f) {
-            return { realm: await realmRef(f.realm_id), minLevel: int(f.min_level), stages: sections(f.details) };
+            const { prerequisites, rewards } = asObject(f.details);
+            return { realm: await realmRef(f.realm_id), minLevel: int(f.min_level), stages: sections(f.details), prerequisites: text(prerequisites, 1000), rewards: { xp: int(rewards?.xp), gold: int(rewards?.gold) } };
+        },
+        async shop(f) {
+            const items = asArray(f.items).filter(item => int(item?.itemId));
+            return {
+                realm: await realmRef(f.realm_id), location: text(f.location, 32),
+                prices: items.map(item => `${text(item.itemName) ?? `#${item.itemId}`}: ${int(item.price)?.toLocaleString('en-US') ?? '?'} ${text(item.currency, 32) ?? ''}`.trim()),
+                relations: { items: await storedRelation('item', 'items', items.map(item => ({ id: item.itemId, name: item.itemName }))) },
+            };
         },
     };
 
@@ -397,12 +459,12 @@ export function createCatalogReader({ db }) {
             };
         },
 
-        /** One page of a filtered list, in level-ascending order (entries without a level last).
+        /** One page of a filtered list, by level unless `sort` says otherwise (entries without the value last).
          * @param {string} kind Catalog kind.
          * @param {object} [filters] BROWSE_FILTERS keys for the kind.
          * @param {number} [page] 1-based page; past the end shows the last page.
          * @returns {Promise<{kind: string, filters: object, filterNames: object, page: number, pages: number, total: number,
-         *     entries: Array<{kind: string, id: number, name: string, hint: string, incomplete: boolean}>}>} Page.
+         *     entries: Array<{kind: string, id: number, name: string, hint: string, incomplete: boolean, value?: string}>}>} Page; `value` is the sorted number.
          */
         async browse(kind, filters = {}, page = 1) {
             const normalized = normalizeBrowseFilters(kind, filters);
@@ -413,9 +475,10 @@ export function createCatalogReader({ db }) {
             const total = Number(n);
             const pages = Math.max(1, Math.ceil(total / BROWSE_PAGE_SIZE));
             const current = Math.min(page, pages);
-            const order = sql.order ?? `${sql.level} IS NULL, ${sql.level}, s.name, s.id`;
+            const order = browseOrder(kind, normalized);
+            const sorted = BROWSE_NUMBERS[kind][normalized.sort];
             const rows = total ? await db.query(
-                `SELECT ${sql.cols} FROM ${sql.from} WHERE ${where} ORDER BY ${order} LIMIT ${BROWSE_PAGE_SIZE} OFFSET ${(current - 1) * BROWSE_PAGE_SIZE}`, params) : [];
+                `SELECT ${sql.cols}${sorted ? `, ${sorted.sql} AS sort_value` : ''} FROM ${sql.from} WHERE ${where} ORDER BY ${order} LIMIT ${BROWSE_PAGE_SIZE} OFFSET ${(current - 1) * BROWSE_PAGE_SIZE}`, params) : [];
             const keys = rows.map(row => servingKey(kind, row));
             const incomplete = new Set(keys.length
                 ? (await db.query(`SELECT entity_key FROM catalog_entities WHERE entity_kind = ? AND completeness = 'incomplete' AND entity_key IN (${keys.map(() => '?').join(', ')})`, [kind, ...keys]))
@@ -429,7 +492,8 @@ export function createCatalogReader({ db }) {
             }
             return {
                 kind, filters: normalized, filterNames, page: current, pages, total,
-                entries: rows.map((row, i) => ({ ...searchResult(kind, row), incomplete: incomplete.has(keys[i]) })),
+                entries: rows.map((row, i) => ({ ...searchResult(kind, row), incomplete: incomplete.has(keys[i]),
+                    ...(sorted && row.sort_value !== null ? { value: `${sorted.label} ${Number(row.sort_value).toLocaleString('en-US')}` } : {}) })),
             };
         },
 

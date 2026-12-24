@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GoGon Guide Relay
 // @namespace    gogon
-// @version      1.0.7
+// @version      1.0.8
 // @description  Reads the guide pages GoGon asks for (one at a time) and sends parsed records to your GoGon control plane over 127.0.0.1.
 // @match        https://guide.fallensword.com/*
 // @grant        GM_xmlhttpRequest
@@ -32,12 +32,13 @@
     // Every kind scans all pages and checks each encountered ID; ordering and maximum IDs never skip work.
 
     const GUIDE_ORIGIN = 'https://guide.fallensword.com';
-    const GUIDE_KINDS = Object.freeze(['item', 'creature', 'realm', 'master_realm', 'relic', 'quest']);
+    const GUIDE_KINDS = Object.freeze(['item', 'creature', 'realm', 'master_realm', 'relic', 'quest', 'shop']);
 
     /** Code-owned URL shapes. Only a non-negative page index or a positive ID is ever substituted. */
     const GUIDE_URLS = Object.freeze({
         relic: Object.freeze({ index: '/index.php?cmd=relics&index={page}', detail: '/index.php?cmd=relics&subcmd=view&relic_id={id}', idParam: 'relic_id' }),
         quest: Object.freeze({ index: '/index.php?cmd=quests&index={page}', detail: '/index.php?cmd=quests&subcmd=view&quest_id={id}', idParam: 'quest_id' }),
+        shop: Object.freeze({ index: '/index.php?cmd=shops&index={page}', detail: '/index.php?cmd=shops&subcmd=view&shop_id={id}', idParam: 'shop_id' }),
         item: Object.freeze({
             index: '/index.php?cmd=items&index={page}',
             detail: '/index.php?cmd=items&subcmd=view&item_id={id}',
@@ -346,6 +347,7 @@
                 const creatureName = texts[0]?.replace(/:$/, '').slice(0, PARSER_LIMITS.name);
                 const m = String(texts[1]).match(/([\d.]+)%/);
                 if (creatureName && m && droppedBy.length < 200) droppedBy.push({ creatureName, dropRate: Number(m[1]) });
+                if (creatureName && texts[2]) extra.add('Drop Locations', `${creatureName}: ${texts[2]}`);
             } else if (section === 'Set Bonuses') {
                 const link = cells.length === 1 ? cells[0].querySelector('a[href*="search_set_id"]') : null;
                 if (link) {
@@ -446,6 +448,19 @@
         return out;
     }
 
+    // Places drawn on the realm map: x is the column and y the row, as in the Guide's own coordinates.
+    // A place covering several squares keeps its first one.
+    function mapPlaces(doc) {
+        const places = new Map();
+        const rows = doc.querySelector('.realmContainer table')?.querySelectorAll('tr') ?? [];
+        [...rows].forEach((row, y) => ownCells(row).forEach((cell, x) => {
+            const tip = String(cell.querySelector('[onmouseover]')?.getAttribute('onmouseover') ?? '').match(/Tip\('(.*?)'\)/);
+            const name = cleanText(tip?.[1].replace(/\\(.)/g, '$1').replace(/<\/b>/gi, ': ').replace(/<[^>]*>/g, '').replace(/:\s*$/, ''), 120);
+            if (name && !places.has(name) && places.size < 60) places.set(name, { x, y, name });
+        }));
+        return [...places.values()];
+    }
+
     function parseRealmDetail(doc, id) {
         const { name, minLevel } = headerNameAndLevel(doc);
         if (!name) return null;
@@ -465,6 +480,7 @@
             quests: linkList(doc, 'quest_id').map(q => ({ questId: q.id, questName: q.name })).filter(q => q.questName),
             creatures: linkList(doc, 'creature_id').map(c => ({ creatureId: c.id, creatureName: c.name })),
             stairways,
+            mapObjects: mapPlaces(doc),
         };
     }
 
@@ -541,7 +557,18 @@
                 i++;
             }
         }
-        return locatedRecord(id, name, null, realm, sections.map(section => ({ heading: section.heading, text: cleanText(section.entries.join('; '), 8192) })));
+        const record = locatedRecord(id, name, null, realm, sections.map(section => ({ heading: section.heading, text: cleanText(section.entries.join('; '), 8192) })));
+        const stats = Object.fromEntries(sections[1].entries.map(line => line.split(': ')).map(([label, value]) => [itemStatField(label), toInt(value)]).filter(([key, value]) => key && value !== null));
+        return record && { ...record, stats };
+    }
+
+    // XP and gold a quest's stories hand out, summed: "You gained 25 gold and 50xp.", "Gain 10 XP."
+    function questRewards(stories) {
+        const rewards = { xp: 0, gold: 0 };
+        for (const [, sentence] of stories.join('\n').matchAll(/\b(?:gain(?:ed|s)?|receive[ds]?|earn(?:ed|s)?|rewarded with)\b([^.!?\n]*)/gi)) {
+            for (const [, amount, unit] of sentence.matchAll(/(\d[\d,]*)\s*(xp|experience|gold)\b/gi)) rewards[/gold/i.test(unit) ? 'gold' : 'xp'] += toInt(amount) ?? 0;
+        }
+        return rewards;
     }
 
     /** Parses a quest page: name header and one section per stage with its requirements and story.
@@ -575,10 +602,47 @@
                 : `${new TextDecoder().decode(encoded.slice(0, Math.max(0, room - 3))).replace(/�+$/, '')}…`;
             return { heading: stage.heading, text: cleanText([stage.requirements, story].filter(Boolean).join(' — '), 8192) };
         });
-        return locatedRecord(id, name, minLevel, realm, sections);
+        const record = locatedRecord(id, name, minLevel, realm, sections);
+        let prerequisites = null;
+        let inPrerequisites = false;
+        for (const row of doc.querySelectorAll('tr')) {
+            const heading = cleanText(row.querySelector('.tHeader b')?.textContent);
+            if (heading) { inPrerequisites = heading === 'Prerequisites'; continue; }
+            if (row.querySelector('div[id^="stage_"]')) break;
+            const text = inPrerequisites ? cleanText(row.textContent, 1000) : null;
+            if (text && !/^none$/i.test(text)) prerequisites = cleanText(`${prerequisites ?? ''} ${text}`, 1000);
+        }
+        return record && { ...record, prerequisites, rewards: questRewards(parsed.map(stage => stage.story)) };
     }
 
-    const DETAIL_PARSERS = { item: parseItemDetail, creature: parseCreatureDetail, realm: parseRealmDetail, master_realm: parseMasterRealmDetail, relic: parseRelicDetail, quest: parseQuestDetail };
+    /** Parses a shop page: name, realm and coordinates, and each item with its price.
+     * @param {Document} doc Guide document.
+     * @param {number} id Guide ID.
+     * @returns {object|null} Structured detail, or null for an unknown layout.
+     */
+    function parseShopDetail(doc, id) {
+        const header = doc.querySelector('.tHeader b');
+        const name = cleanText(header?.textContent);
+        const table = header?.closest('table');
+        const realm = table ? linkList(table, 'realm_id')[0] : null;
+        if (!name || !realm) return null;
+        const items = [];
+        for (const { id: itemId, anchor } of linkList(table, 'item_id', 150)) {
+            const cell = anchor.closest('td');
+            const box = cell.closest('table');
+            items.push({
+                itemId, itemName: cleanText(cell.getAttribute('title')), price: toInt(box.querySelector('small')?.textContent),
+                currency: cleanText([...box.querySelectorAll('img[title]')].at(-1)?.getAttribute('title'), 32),
+            });
+        }
+        return {
+            id, name, realmId: realm.id, realmName: realm.name, items,
+            location: cleanText(realm.anchor.closest('td')?.textContent.match(/\((\d+\s*,\s*\d+)\)\s*$/)?.[1], 32),
+            imageUrl: imageUrl(table.closest('td')?.closest('tr')?.querySelector('img')?.getAttribute('src')),
+        };
+    }
+
+    const DETAIL_PARSERS = { item: parseItemDetail, creature: parseCreatureDetail, realm: parseRealmDetail, master_realm: parseMasterRealmDetail, relic: parseRelicDetail, quest: parseQuestDetail, shop: parseShopDetail };
 
     // --- inlined from catalog/relayClient.js ---
     // catalog/relayClient.js - CAT-TASK-010 / AC-CAT-011, AC-CAT-014 (catalog-sync-v1 1.3.0)

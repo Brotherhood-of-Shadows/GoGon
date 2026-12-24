@@ -21,7 +21,7 @@ test('CAT-TASK-001: guide URLs match the supplied scrapers and accept only bound
     const scrapers = ['fallen_sword_item_scraper.js', 'fallen_sword_creature_scraper.js', 'fallen_sword_realm_scraper.js']
         .map(f => fs.readFileSync(path.resolve('reconciliation/scrappers', f), 'utf8')).join('\n');
     for (const [kind, spec] of Object.entries(GUIDE_URLS)) {
-        if (kind === 'relic' || kind === 'quest') continue; // added by the all-entity Guide workflow
+        if (['relic', 'quest', 'shop'].includes(kind)) continue; // added by the all-entity Guide workflow
         for (const phase of ['index', 'detail']) {
             const shape = spec[phase].split('{')[0];
             assert.ok(scrapers.includes(shape), `${kind} ${phase} URL shape comes from a supplied scraper`);
@@ -30,10 +30,11 @@ test('CAT-TASK-001: guide URLs match the supplied scrapers and accept only bound
     assert.equal(guideUrl('item', 'index', 0), 'https://guide.fallensword.com/index.php?cmd=items&index=0');
     assert.equal(guideUrl('master_realm', 'detail', 5), 'https://guide.fallensword.com/index.php?cmd=masterrealms&subcmd=view&masterrealm_id=5');
     assert.equal(guideUrl('relic', 'detail', 8), 'https://guide.fallensword.com/index.php?cmd=relics&subcmd=view&relic_id=8');
+    assert.equal(guideUrl('shop', 'detail', 151), 'https://guide.fallensword.com/index.php?cmd=shops&subcmd=view&shop_id=151');
     assert.equal(guideUrl('quest', 'detail', 501), 'https://guide.fallensword.com/index.php?cmd=quests&subcmd=view&quest_id=501');
     for (const bad of [-1, 1.5, '3', NaN, 10_001]) assert.throws(() => guideUrl('item', 'index', bad));
     for (const bad of [0, -2, '7', 2 ** 53]) assert.throws(() => guideUrl('creature', 'detail', bad));
-    assert.throws(() => guideUrl('shop', 'index', 0));
+    assert.throws(() => guideUrl('spoon', 'index', 0));
     assert.throws(() => guideUrl('item', 'search', 0));
 });
 

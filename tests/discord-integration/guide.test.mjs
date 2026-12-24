@@ -312,7 +312,7 @@ test('a response Discord rejects is logged once with its timings', async () => {
 });
 
 test('malformed or foreign custom IDs expire without touching the catalog; outages are reported once', async () => {
-    for (const [customId, values] of [['guide:open:item:abc'], ['guide:open:shop:1'], [`guide:open:item:${'1'.repeat(101)}`], ['guide:go:0', ['item:0']],
+    for (const [customId, values] of [['guide:open:item:abc'], ['guide:open:spoon:1'], [`guide:open:item:${'1'.repeat(101)}`], ['guide:go:0', ['item:0']],
         ['guide:go:9', ['item:1']], ['guide:stage:51:0'], ['guide:share:item:1'], ['guide:go:0', []]]) {
         assert.equal(parseGuideCustomId(customId, values), null, customId);
         const { reader, calls } = fakeReader();
@@ -390,22 +390,32 @@ test('AC-DISC-008 AC-1: /guide browse has one subcommand per kind with its filte
     assert.equal(browse.type, 2, 'subcommand group');
     const shape = Object.fromEntries(browse.options.map(sub => [sub.name, sub.options.map(o => [o.name, o.type, o.autocomplete ?? false, o.min_value ?? null, o.max_value ?? null, o.required ?? false])]));
     const level = name => [name, 4, false, 0, 1000000, false];
+    const plain = (...names) => names.map(name => [name, 3, false, null, null, false]);
+    const stored = name => [name, 3, true, null, null, false];
+    const sorting = [...plain('text', 'sort', 'order')];
+    const values = ['min-value', 'max-value'].map(name => [name, 4, false, 0, 1e12, false]);
     assert.deepEqual(shape, {
-        item: [['rarity', 3, true, null, null, false], ['type', 3, true, null, null, false], level('min-level'), level('max-level')],
-        creature: [['class', 3, true, null, null, false], level('min-level'), level('max-level')],
-        realm: [['master-realm', 3, true, null, null, false], level('min-level'), level('max-level')],
-        'master-realm': [level('min-level'), level('max-level')],
-        relic: [['realm', 3, true, null, null, false]],
-        quest: [['realm', 3, true, null, null, false], level('min-level'), level('max-level')],
+        item: [stored('rarity'), stored('type'), level('min-level'), level('max-level'), ...sorting, ...values],
+        creature: [stored('class'), level('min-level'), level('max-level'), ...plain('type'), ...sorting, ...values],
+        realm: [stored('master-realm'), level('min-level'), level('max-level'), ...sorting],
+        'master-realm': [level('min-level'), level('max-level'), ...sorting],
+        relic: [stored('realm'), ...sorting, ...values],
+        quest: [stored('realm'), level('min-level'), level('max-level'), ...sorting, ...values],
+        shop: [stored('realm'), ...sorting],
     });
+    const choices = (sub, name) => browse.options.find(o => o.name === sub).options.find(o => o.name === name).choices.map(c => c.name);
+    assert.deepEqual(choices('creature', 'sort'), ['Level', 'Name', 'XP', 'Gold', 'Attack', 'Defense', 'Armor', 'Damage', 'HP']);
+    assert.deepEqual(choices('quest', 'sort'), ['Level', 'Name', 'XP reward', 'Gold reward']);
     for (const [kind, spec] of Object.entries(BROWSE)) assert.deepEqual(spec.options.map(o => o.key), BROWSE_FILTERS[kind].map(f => f.key), kind);
-    assert.deepEqual(json.options.filter(o => o.type === 1).map(o => o.name), ['item', 'creature', 'realm', 'master-realm', 'relic', 'quest'], 'look-up subcommands unchanged');
+    assert.deepEqual(json.options.filter(o => o.type === 1).map(o => o.name), ['item', 'creature', 'realm', 'master-realm', 'relic', 'quest', 'shop'], 'look-up subcommands unchanged');
 });
 
 test('AC-DISC-008 AC-7: list state round-trips through custom_ids and anything malformed expires', () => {
     const states = [
         ['item', { rarity: 'Super Elite', type: 'Odd;Type:50%', minLevel: 0, maxLevel: 1000000 }, 9999],
         ['creature', { class: 'Beast' }, 2], ['realm', { masterRealm: 5, maxLevel: 10 }, 1], ['master_realm', {}, 1],
+        ['creature', { minLevel: 6000, rank: 'Super Elite', text: 'a;b:50%', sort: 'xp', order: 'asc', minValue: 0, maxValue: 1000000000000 }, 9999],
+        ['shop', { realm: 9, sort: 'name' }, 1],
         ['relic', { realm: 9007199254740991 }, 3], ['quest', { realm: 9, minLevel: 1 }, 4],
     ];
     for (const [kind, filters, page] of states) {
@@ -415,12 +425,12 @@ test('AC-DISC-008 AC-7: list state round-trips through custom_ids and anything m
             assert.deepEqual(parseGuideCustomId(id), { action: action === 'b' ? 'browse' : 'browseShare', kind, filters, page }, id);
         }
     }
-    assert.equal(encodeBrowseId('b', 'item', { type: 'Odd;Type:50%' }, 1), 'guide:b:i:1:;Odd%3BType%3A50%25;;');
+    assert.equal(encodeBrowseId('b', 'item', { type: 'Odd;Type:50%' }, 1), 'guide:b:i:1:;Odd%3BType%3A50%25');
     assert.equal(encodeBrowseId('b', 'item', { rarity: 'R'.repeat(64), type: 'T'.repeat(64) }, 1), null, 'over 100 characters');
     assert.deepEqual(decodeBrowseId('guide:b:i:2:;;1500;1000').filters, { minLevel: 1000, maxLevel: 1500 });
     assert.deepEqual(parseGuideCustomId('guide:bo', ['quest:51']), { action: 'browseOpen', kind: 'quest', id: 51, stage: 1 });
-    for (const [bad, values] of [['guide:b:x:1:'], ['guide:b:i:0:;;;'], ['guide:b:i:10000:;;;'], ['guide:b:i:1:;;'], ['guide:b:i:1:;;;;'], ['guide:b:i:1:a%41;;;'],
-        ['guide:b:i:1:a\nb;;;'], ['guide:b:i:1:;;1000001;'], ['guide:b:i:1:;;-1;'], ['guide:b:r:1:abc;;'], ['guide:b:r:1:0;;'], ['guide:b:l:1:1:2'],
+    for (const [bad, values] of [['guide:b:x:1:'], ['guide:b:i:0:;;;'], ['guide:b:i:10000:;;;'], ['guide:b:i:1:;;;;;;;;;'], ['guide:b:c:1:;6000;;;;charm'], ['guide:b:c:1:;;;;;;;5'], ['guide:b:c:1:;;;Boss'], ['guide:b:i:1:a%41;;;'],
+        ['guide:b:i:1:a\nb;;;'], ['guide:b:i:1:;;1000001;'], ['guide:b:i:1:;;-1;'], ['guide:b:r:1:abc;;'], ['guide:b:r:1:0;;'],
         [`guide:b:i:1:${'x'.repeat(65)};;;`], [`guide:b:c:1:${'x'.repeat(95)};;`], ['guide:bx:i:1:;;;'], ['guide:bo', ['item:abc']], ['guide:bo', []]]) {
         assert.equal(parseGuideCustomId(bad, values), null, bad);
     }
@@ -622,4 +632,27 @@ test('AC-DISC-008 end to end on the catalog database: filter autocomplete, list,
         assert.match(next.out[0][1].embeds[0].description, /^\*\*11\.\*\* Helm 12 — Helmet • Epic • Lvl 120$/m);
     } finally { globalThis.fetch = realFetch; }
     assert.deepEqual(fetches, []);
+});
+
+test('/guide browse creature sorts by experience and says so; bounds need a stat to sort by', async () => {
+    const seen = [];
+    const { reader } = browseReader({ browse: async (kind, filters, page) => { seen.push(filters);
+        return { kind, filters, filterNames: {}, page, pages: 1, total: 1, entries: [{ kind, id: 9, name: 'Dragon', hint: 'Dragon • Lvl 6500', value: 'XP 12,000', incomplete: false }] }; } });
+    const h = handlers(reader);
+    const run = async options => { const i = browseInteraction({ sub: 'creature', ...options }); await h.command(i); return i.out[1][1]; };
+    const body = await run({ strings: { sort: 'xp', type: 'Titan' }, integers: { 'min-level': 6000, 'min-value': 1000 } });
+    assert.deepEqual(seen, [{ minLevel: 6000, rank: 'Titan', sort: 'xp', minValue: 1000 }]);
+    assert.match(body.embeds[0].description, /^\*Titan • Level 6000\+ • XP from 1,000 • Sorted by XP, highest first\*\n\n\*\*1\.\*\* Dragon — Dragon • Lvl 6500 • \*\*XP 12,000\*\*/);
+    assert.match((await run({ integers: { 'min-value': 5 } })).content, /Choose a stat/);
+    assert.equal(seen.length, 1);
+});
+
+test('shop, quest and realm cards show prices, rewards and map places', () => {
+    const base = { id: 1, imageUrl: null, completeness: 'complete', reasons: [], relations: {} };
+    const realm = { kind: 'realm', id: 9, name: 'Mountain Path', known: true };
+    const shop = renderCard({ ...base, kind: 'shop', name: 'Aarh Market', realm, location: '8,8', prices: ['Shield: 5 Gold'], relations: { items: { kind: 'item', total: 1, entries: [{ kind: 'item', id: 3, name: 'Shield', known: true }] } } });
+    assert.match(shop.embeds[0].description, /Shop • Mountain Path • \(8,8\)\*\n\nShield: 5 Gold$/);
+    assert.equal(shop.components[0].components[0].options[0].value, 'item:3');
+    const quest = renderCard({ ...base, kind: 'quest', name: 'Q', realm, minLevel: 1, stages: [], prerequisites: 'Rat Slayer', rewards: { xp: 1500, gold: 0 } });
+    assert.deepEqual(quest.embeds[0].fields.map(f => [f.name, f.value]), [['Prerequisites', 'Rat Slayer'], ['Total reward', '1,500 XP']]);
 });

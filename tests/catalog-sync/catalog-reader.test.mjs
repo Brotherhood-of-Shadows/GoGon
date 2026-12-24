@@ -121,7 +121,7 @@ test('relations over 25 report the total; completeness labels match the dashboar
 
 test('invalid input is refused before SQL; missing rows are null and corrupt JSON degrades to empty', async () => {
     const { reader } = await setup();
-    for (const call of [() => reader.search('shop', 'x'), () => reader.search('item', 'x'.repeat(65)), () => reader.search('item', null),
+    for (const call of [() => reader.search('spoon', 'x'), () => reader.search('item', 'x'.repeat(65)), () => reader.search('item', null),
         () => reader.card('item', '1 OR 1=1'), () => reader.card('item', 0), () => reader.card('item', 1.5), () => reader.findExact('item', '')]) {
         await assert.rejects(call(), error => error instanceof CatalogError && error.code === 'invalid');
     }
@@ -197,10 +197,48 @@ test('browse AC-2/AC-4: filter values autocomplete and resolve in stored spellin
     const spy = createCatalogReader({ db: { query: async sql => { statements.push(sql); return []; } } });
     for (const [kind, filters, page] of [
         ['item', { class: 'Beast' }, 1], ['creature', { minLevel: -1 }, 1], ['item', { maxLevel: 1000001 }, 1], ['realm', { masterRealm: 0 }, 1],
-        ['item', { type: 'x'.repeat(65) }, 1], ['item', { type: 'a\nb' }, 1], ['item', {}, 0], ['item', {}, 10000], ['shop', {}, 1], ['item', [], 1],
+        ['item', { type: 'x'.repeat(65) }, 1], ['item', { type: 'a\nb' }, 1], ['item', {}, 0], ['item', {}, 10000], ['spoon', {}, 1], ['creature', { sort: 'xpGain' }, 1], ['creature', { minValue: 5 }, 1], ['creature', { sort: 'level', maxValue: 5 }, 1], ['creature', { rank: 'Boss' }, 1], ['item', { order: 'up' }, 1], ['item', [], 1],
     ]) await assert.rejects(spy.browse(kind, filters, page), err => err instanceof CatalogError && err.code === 'invalid', JSON.stringify([kind, filters, page]));
     await assert.rejects(spy.filterValues('realm', 'masterRealm', ''), err => err.code === 'invalid');
     await assert.rejects(spy.resolveFilterValue('item', 'type', ''), err => err.code === 'invalid');
     assert.deepEqual(statements, []);
     assert.deepEqual(normalizeBrowseFilters('item', { rarity: 'Epic', type: undefined, minLevel: null }), { rarity: 'Epic' });
+});
+
+test('browse: every stored number sorts and filters, with ranks, any text and shops', async () => {
+    const { db, reader } = await setup();
+    const creature = (id, name, level, xp, extra = '[]') => db.query('INSERT INTO creatures (id, name, stats, enhancements) VALUES (?, ?, ?, ?)', [id, name, json({ class: 'Beast', level, xp: xp && { min: 1, max: xp } }), extra]);
+    await creature(9001, 'Low (Titan)', 5999, 99999);
+    await creature(9002, 'Mid (Xmas Titan)', 6000, 2500);
+    await creature(9003, 'Top (Dragon LE)', 6500, 12000, json(['Breaker:80% - 100%']));
+    await creature(9004, 'Plain', 7000, 300);
+    await creature(9005, 'Unknown', 7000, null);
+    const ids = async (kind, filters) => (await reader.browse(kind, filters)).entries.map(e => e.id);
+    const top = await reader.browse('creature', { minLevel: 6000, sort: 'xp' });
+    assert.deepEqual(top.entries.map(e => [e.id, e.value ?? null]), [[9003, 'XP 12,000'], [9002, 'XP 2,500'], [9004, 'XP 300'], [9005, null]], 'level 6000+ by experience, unknown last');
+    assert.deepEqual(await ids('creature', { minLevel: 6000, sort: 'xp', order: 'asc' }), [9004, 9002, 9003, 9005]);
+    assert.deepEqual(await ids('creature', { sort: 'xp', minValue: 12000, maxValue: 300 }), [9003, 9002, 9004], 'swapped bounds are ordered');
+    assert.deepEqual(await ids('creature', { rank: 'Titan', minLevel: 1000 }), [9001, 9002]);
+    assert.deepEqual(await ids('creature', { rank: 'Legendary' }), [9003]);
+    assert.deepEqual(await ids('creature', { rank: 'Normal', minLevel: 1000, sort: 'name', order: 'desc' }), [9005, 9004]);
+    assert.deepEqual(await ids('creature', { text: ' BREAKER ' }), [9003]);
+    assert.deepEqual(await ids('creature', { text: '100%_' }), [], 'wildcards match literally');
+
+    await db.query('INSERT INTO items (id, name, stats, guideSections) VALUES (?, ?, ?, ?), (?, ?, ?, ?)', [9101, 'Potion A', json({ type: 'Potion', level: 9, defense: null }), json([{ heading: 'Skills', text: 'Side Step (level 500)' }]),
+        9102, 'Shield A', json({ type: 'Shield', level: 9, defense: 700 }), '[]']);
+    assert.deepEqual(await ids('item', { text: 'side step' }), [9101]);
+    assert.equal((await reader.browse('item', { sort: 'defense' })).entries[0].value, 'Defense 700');
+
+    await db.query('INSERT INTO quests (realm_id, name, details) VALUES (?, ?, ?)', [9, 'Rich', json({ sections: [], rewards: { xp: 5, gold: 900 }, prerequisites: 'Rat Slayer' })]);
+    const rich = (await reader.browse('quest', { sort: 'gold' })).entries[0];
+    assert.deepEqual([rich.name, rich.value], ['Rich', 'Gold reward 900']);
+    assert.equal((await reader.card('quest', rich.id)).prerequisites, 'Rat Slayer');
+    await db.query('INSERT INTO relics (realm_id, name, details) VALUES (?, ?, ?)', [9, 'Strong Relic', json({ sections: [], stats: { stamina: 300 } })]);
+    assert.equal((await reader.browse('relic', { sort: 'stamina' })).entries[0].name, 'Strong Relic');
+
+    await db.query('INSERT INTO shops (id, name, realm_id, location, items) VALUES (?, ?, ?, ?, ?)', [151, 'Aarh Market', 9, '8,8', json([{ itemId: 9102, itemName: 'Shield A', price: 132850, currency: 'Gold' }, { itemId: 9999, itemName: 'Gone', price: null }])]);
+    assert.deepEqual(await ids('shop', { realm: 9, text: 'shield' }), [151]);
+    const shop = await reader.card('shop', 151);
+    assert.deepEqual([shop.realm.name, shop.location, shop.prices], ['Mountain Path', '8,8', ['Shield A: 132,850 Gold', 'Gone: ?']]);
+    assert.deepEqual(shop.relations.items.entries.map(e => [e.id, e.known]), [[9102, true], [9999, false]]);
 });

@@ -69,9 +69,9 @@ test('migration 016 upgrades four-kind Guide tables without losing cursors, IDs,
     await db.query('ALTER TABLE catalog_guide_ids DROP INDEX catalog_guide_ids_entity_key');
     await db.query('ALTER TABLE catalog_guide_ids DROP COLUMN entity_key');
     await db.query('ALTER TABLE relics DROP COLUMN details');
-    await db.query("DELETE FROM catalog_guide_state WHERE entity_kind IN ('relic', 'quest')");
+    await db.query("DELETE FROM catalog_guide_state WHERE entity_kind IN ('relic', 'quest', 'shop')");
     for (const table of ['catalog_guide_state', 'catalog_guide_ids', 'catalog_guide_leases']) await db.query(
-        `ALTER TABLE ${table} DROP CHECK \`${table}_kind_chk\`, ADD CONSTRAINT ${table}_old_kind_chk CHECK (entity_kind IN ('item', 'creature', 'realm', 'master_realm'))`);
+        `ALTER TABLE ${table} DROP CHECK \`${table}_shop_kind_chk\`, ADD CONSTRAINT ${table}_old_kind_chk CHECK (entity_kind IN ('item', 'creature', 'realm', 'master_realm'))`);
     await assert.rejects(db.query('INSERT INTO catalog_guide_state (entity_kind, updated_at) VALUES (?, ?)', ['quest', 'now']), error => error.code === 'ER_CHECK_CONSTRAINT_VIOLATED');
     const { up } = await import('../../_gg_data/migrations/016_guide_entity_completeness.mjs');
     await up(db);
@@ -86,7 +86,7 @@ test('migration 016 upgrades four-kind Guide tables without losing cursors, IDs,
 
 test('CAT-TASK-009: migrations 006/007 add discovery state, completeness columns, and guide_discovery; re-run is a no-op', async () => {
     const { db, store, guide } = await setup();
-    assert.deepEqual((await guide.listStates()).map(s => s.entityKind), ['creature', 'item', 'master_realm', 'quest', 'realm', 'relic']);
+    assert.deepEqual((await guide.listStates()).map(s => s.entityKind), ['creature', 'item', 'master_realm', 'quest', 'realm', 'relic', 'shop']);
     const s = await guide.getState('item');
     assert.equal(s.lastSeenId, 0);
     assert.equal(s.lastSuccessfulCheckAt, null);
@@ -210,7 +210,7 @@ test('CAT-TASK-009 / AC-CAT-011: index IDs become pending details; details refre
     clock.t += GUIDE_POLICY.detailRefreshAfterMs;
     assert.deepEqual(await guide.markDetail('item', 10, { outcome: 'ok', hash: 'b'.repeat(64) }, GUIDE_POLICY), { changed: true }, 'an edited older record is detected (AC-CAT-012)');
     await assert.rejects(guide.recordIndexIds('item', [0]));
-    await assert.rejects(guide.recordIndexIds('shop', [1]));
+    await assert.rejects(guide.recordIndexIds('spoon', [1]));
     assert.deepEqual((await guide.coverage()).item, { pending: 3, ok: 1, failed: 0, missing: 0 });
 });
 

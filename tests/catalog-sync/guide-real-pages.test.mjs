@@ -44,7 +44,7 @@ test('other item types: level and the sections without a field of their own', ()
     assert.equal(sections(read('Resource'))['Extractable Components'], 'Abomination Flesh\nAbomination Sinew');
     assert.match(sections(read('QuestItem'))['Used In Recipes'], /Olivia's Amulet\nRecipe/);
     assert.equal(read('Container').stats.type, 'Container');
-    assert.deepEqual(read('Boots').guideSections, [], '"[none]" is not stored');
+    assert.deepEqual(read('Boots').guideSections, [{ heading: 'Drop Locations', text: 'Geldorath Bog Octopus: Geldorath Marsh (Bog), Geldorath Marsh (Pools)' }], '"[none]" is not stored');
 });
 
 test('creatures: description and spawn rates', () => {
@@ -58,11 +58,22 @@ test('creatures: description and spawn rates', () => {
 });
 
 test('realm stairways, master realm, relic and quest', () => {
-    const { stairways } = read('Realm', 'realm');
+    const { stairways, mapObjects } = read('Realm', 'realm');
+    const at = name => { const place = mapObjects.find(p => p.name === name); return place && [place.x, place.y]; };
+    assert.deepEqual([at('A Ratslayer.'), at('Shop: Timoths Wares'), at('Relic: Blue Chasm')], [[2, 8], [3, 10], [7, 9]], "the Guide's own coordinates");
+    assert.ok(mapObjects.some(p => p.name.startsWith("Medicine Man's Hut: This place")), 'markup removed, apostrophe kept');
     assert.deepEqual([stairways.length, stairways[1].targetRealmName], [12, 'Springtime Forest (Shoppers Grove)']);
     assert.equal(read('MasterRealm', 'master_realm').realms.length, 3);
     assert.match(read('Relic', 'relic').sections[1].text, /Attack: 1; .*Gold Gain: 50/);
-    assert.equal(read('Quest', 'quest').sections.length, 2);
+    assert.equal(read('Relic', 'relic').stats.goldGain, 50);
+    const quest = read('Quest', 'quest');
+    assert.deepEqual([quest.sections.length, quest.rewards, quest.prerequisites], [2, { xp: 50, gold: 25 }, null]);
+});
+
+test('shop: realm, coordinates, and every item with its price', () => {
+    const shop = read('Shop', 'shop');
+    assert.deepEqual([shop.name, shop.realmId, shop.realmName, shop.location, shop.items.length], ['Aarh Market', 399, 'Krysa (North)', '8,8', 5]);
+    assert.deepEqual(shop.items[0], { itemId: 3012, itemName: 'Amulet of Reinsla', price: 132850, currency: 'Gold' });
 });
 
 test('a Guide read gives the arena base plus the best craft', () => {

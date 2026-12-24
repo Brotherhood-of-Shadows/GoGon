@@ -29,13 +29,18 @@ const range = S.obj({ min: S.int, max: S.int }, ['min', 'max']);
 const itemStats = { type: S.opt(S.str(64)), level: S.opt(S.int), attack: S.opt(S.int), defense: S.opt(S.int), armor: S.opt(S.int), damage: S.opt(S.int), hp: S.opt(S.int), xpGain: S.opt(S.int), stamina: S.opt(S.int), staminaGain: S.opt(S.int), goldGain: S.opt(S.int) };
 const enhancement = S.obj({ name: S.str(191), value: S.num(0, 100000) }, ['name', 'value']);
 const guideSections = S.opt(S.arr(S.obj({ heading: S.str(191), text: v => typeof v === 'string' && v.length > 0 && v.length <= 2000 }, ['heading', 'text']), 32));
-const locatedDetail = S.obj({ id: S.id, name: S.str(191), minLevel: S.opt(S.int), realmId: S.id, realmName: S.opt(S.str(191)),
+const locatedShape = { id: S.id, name: S.str(191), minLevel: S.opt(S.int), realmId: S.id, realmName: S.opt(S.str(191)),
     sections: v => Array.isArray(v) && v.length > 0 && S.arr(S.obj({ heading: S.str(191), text: S.str(8192) }, ['heading', 'text']), 64)(v),
-}, ['id', 'name', 'realmId', 'sections']);
+};
+const LOCATED_REQUIRED = ['id', 'name', 'realmId', 'sections'];
 
 export const RECORD_SCHEMAS = Object.freeze({
-    relic: locatedDetail,
-    quest: locatedDetail,
+    relic: S.obj({ ...locatedShape, stats: S.opt(S.obj(itemStats)) }, LOCATED_REQUIRED),
+    quest: S.obj({ ...locatedShape, prerequisites: S.opt(S.str(1000)), rewards: S.opt(S.obj({ xp: S.int, gold: S.int })) }, LOCATED_REQUIRED),
+    shop: S.obj({
+        id: S.id, name: S.str(191), imageUrl: S.opt(S.url), realmId: S.opt(S.id), realmName: S.opt(S.str(191)), location: S.opt(S.str(32)),
+        items: S.arr(S.obj({ itemId: S.id, itemName: S.opt(S.str(191)), price: S.opt(S.int), currency: S.opt(S.str(32)) }, ['itemId']), 150),
+    }, ['id', 'name', 'items']),
     item: S.obj({
         id: S.id, name: S.str(191), rarity: S.opt(S.str(64)), imageUrl: S.opt(S.url),
         stats: S.obj(itemStats), enhancements: S.arr(enhancement, 64),
@@ -58,6 +63,7 @@ export const RECORD_SCHEMAS = Object.freeze({
         quests: S.arr(S.obj({ questId: S.id, questName: S.str(191) }, ['questId', 'questName']), 200),
         creatures: S.arr(S.obj({ creatureId: S.id, creatureName: S.opt(S.str(191)) }, ['creatureId']), 200),
         stairways: S.arr(S.obj({ targetRealmId: S.id, targetRealmName: S.opt(S.str(191)) }, ['targetRealmId']), 200),
+        mapObjects: S.opt(S.arr(S.obj({ x: S.int, y: S.int, name: S.str(120) }, ['x', 'y', 'name']), 60)),
     }, ['id', 'name', 'shops', 'relics', 'quests', 'creatures', 'stairways']),
     master_realm: S.obj({
         id: S.id, name: S.str(191), minLevel: S.opt(S.int), imageUrl: S.opt(S.url),
@@ -78,7 +84,8 @@ export function validManualRecord(kind, record) {
         && (record.minLevel == null || record.minLevel >= -2147483648 && record.minLevel <= 2147483647));
 }
 
-const manualShape = kind => ({ ...RECORD_SCHEMAS[kind]?.shape,
+// Relic stats and quest prerequisites and rewards are stored inside `details` and edited there.
+const manualShape = kind => ({ ...(['relic', 'quest'].includes(kind) ? locatedShape : RECORD_SCHEMAS[kind]?.shape),
     ...(kind === 'realm' ? { masterRealmId: S.opt(S.id), mapObjects: () => true } : {}),
     ...(['item', 'relic', 'quest'].includes(kind) ? { details: () => true } : {}),
 });
@@ -198,6 +205,7 @@ export function mapGuideRecord(kind, record) {
             references.push({ kind: 'creature', id: c.creatureId, name: c.creatureName ?? null });
             relations.push({ type: 'realm_creature', realm_id: record.id, creature_id: c.creatureId });
         }
+        for (const shop of record.shops ?? []) references.push({ kind: 'shop', id: shop.shopId, name: shop.shopName ?? null });
         for (const target of record.stairways ?? []) references.push({ kind: 'realm', id: target.targetRealmId, name: target.targetRealmName ?? null });
     } else if (kind === 'master_realm') {
         observations.push({ kind: 'master_realm', payload: compact({
@@ -208,9 +216,15 @@ export function mapGuideRecord(kind, record) {
             observations.push({ kind: 'realm', payload: { id: r.realmId, master_realm_id: record.id } });
             references.push({ kind: 'realm', id: r.realmId, name: r.realmName ?? null });
         }
+    } else if (kind === 'shop') {
+        observations.push({ kind: 'shop', payload: compact({
+            id: record.id, name: record.name, imageUrl: record.imageUrl, realm_id: record.realmId, location: record.location, items: record.items,
+        }) });
+        if (record.realmId) references.push({ kind: 'realm', id: record.realmId, name: record.realmName ?? null });
+        for (const item of record.items ?? []) references.push({ kind: 'item', id: item.itemId, name: item.itemName ?? null });
     } else {
         observations.push({ kind, payload: compact({ realm_id: record.realmId, name: record.name,
-            ...(kind === 'quest' ? { min_level: record.minLevel } : {}), details: { sections: record.sections } }) });
+            ...(kind === 'quest' ? { min_level: record.minLevel } : {}), details: compact({ sections: record.sections, stats: record.stats, prerequisites: record.prerequisites, rewards: record.rewards }) }) });
         references.push({ kind: 'realm', id: record.realmId, name: record.realmName ?? null });
     }
     const entityKey = kind === 'relic' || kind === 'quest' ? `${record.realmId}:${record.name}` : String(record.id);

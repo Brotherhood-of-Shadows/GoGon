@@ -4,7 +4,7 @@
 spec:
   id: "discord-integration-v1"
   status: draft
-  version: "1.10.0"
+  version: "1.11.0"
   created: "2026-09-22"
   updated: "2026-12-24"
 
@@ -13,6 +13,10 @@ spec:
     depends_on: ["business-domain", "security"]
 
   changelog:
+    - version: "1.11.0"
+      date: "2026-12-24"
+      changes:
+        - "/guide shop, and sorting, value bounds, text search and creature type for /guide browse (specs/tasks/2026-12-guide-shops-sorting.md)."
     - version: "1.10.0"
       date: "2026-12-24"
       changes:

@@ -27,9 +27,9 @@ export const MAX_RELAY_BODY = 512 * 1024;
 const INDEX_OUTCOMES = ['ok', 'empty', 'challenge', 'invalid', 'error', 'too_large'];
 const DETAIL_OUTCOMES = ['ok', 'missing', 'challenge', 'invalid', 'error', 'too_large'];
 const STOPPING_DETAIL = ['challenge', 'invalid', 'error', 'too_large'];   // 'missing' is a confirmed 404; the relay goes on
-const LEASE_ORDER = ['master_realm', 'realm', 'creature', 'item', 'relic', 'quest'];
-const DETAIL_ORDER = ['creature', 'item', 'master_realm', 'realm', 'relic', 'quest'];
-const SERVING_TABLE = { item: 'items', creature: 'creatures', realm: 'realms', master_realm: 'master_realms', relic: 'relics', quest: 'quests' };
+const LEASE_ORDER = ['master_realm', 'realm', 'creature', 'item', 'relic', 'quest', 'shop'];
+const DETAIL_ORDER = ['creature', 'item', 'master_realm', 'realm', 'relic', 'quest', 'shop'];
+const SERVING_TABLE = { item: 'items', creature: 'creatures', realm: 'realms', master_realm: 'master_realms', relic: 'relics', quest: 'quests', shop: 'shops' };
 const DAY = 24 * 3600_000;
 
 const invalid = (message, field) => new CatalogError('invalid', message, field ? { field } : {});

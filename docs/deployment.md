@@ -186,7 +186,7 @@ proxy you control), set `GG_CONTROL_COOKIE_SECURE=1`.
 
 ### Discord `/guide`
 
-`/guide item|creature|realm|master-realm|relic|quest name:` looks entries up in GoGon's own MySQL
+`/guide item|creature|realm|master-realm|relic|quest|shop name:` looks entries up in GoGon's own MySQL
 catalog; it never contacts guide.fallensword.com or the game. Typing in `name` autocompletes up to 25
 matches. Replies are visible only to the person who asked: menus open related entries (drops, realms,
 creatures, quests, relics, stairways, set pieces) in the same message, quests have stage buttons, and
@@ -199,18 +199,22 @@ incomplete carry a badge with the same reason wording as the Catalog tab. Menus 
 restart. A database outage produces an ephemeral "Guide data is unavailable right now" and one
 `[guide]` error line; slow or failed autocomplete logs a `[guide]` warning without the typed text.
 
-`/guide browse item|creature|realm|master-realm|relic|quest` lists catalog entries 10 per page,
-lowest level first (entries without a level last, then by name; relics by realm, then name). Its
-filters are all optional:
+`/guide browse item|creature|realm|master-realm|relic|quest|shop` lists catalog entries 10 per page,
+lowest level first (relics and shops by realm) unless `sort` says otherwise. All filters are optional:
 
-| Kind | Filters |
-| --- | --- |
-| item | `rarity`, `type`, `min-level`, `max-level` |
-| creature | `class`, `min-level`, `max-level` |
-| realm | `master-realm`, `min-level`, `max-level` |
-| master-realm | `min-level`, `max-level` |
-| relic | `realm` |
-| quest | `realm`, `min-level`, `max-level` |
+| Kind | Filters | `sort` (besides `Name`) |
+| --- | --- | --- |
+| item | `rarity`, `type`, `min-level`, `max-level` | level and every stat |
+| creature | `class`, `type` (Champion, Elite, Titan...), `min-level`, `max-level` | level, XP, gold and every stat (highest value of the range) |
+| realm | `master-realm`, `min-level`, `max-level` | level |
+| master-realm | `min-level`, `max-level` | level |
+| relic | `realm` | realm and every stat |
+| quest | `realm`, `min-level`, `max-level` | level, XP reward, gold reward (summed over the stages) |
+| shop | `realm` | realm |
+
+Every kind also has `text`, which finds words anywhere in the stored page (an enhancement, a potion skill,
+a drop, a quest reward, an item a shop sells), and `order`. Stats start highest first. `min-value` and
+`max-value` limit the stat chosen in `sort`: `/guide browse creature min-level:6000 sort:XP min-value:100000`.
 
 Rarity, type and class autocomplete from the values stored in the catalog; realm filters
 autocomplete realm names. The list is private: ◀ ▶ page through it, the menu opens an entry as a new
@@ -261,7 +265,9 @@ cd ~/cookbook/cookbook-deployment && docker compose up -d --build --no-deps cadd
 The fsdatabase snapshot and Guide reads made before 2026-12-24 have no Defense or Damage for any item, so
 every item is read again: about 16,500 pages, one every 3 seconds, at least 14 hours. Until an item is read
 the arena leaves it out, with its set, and shows how many are missing. When the items are done, run the
-script again with `creature realm` to recover creature descriptions and spawn rates. To count the items left:
+script again with `creature realm relic quest` (about 15,000 pages or more, over 12 hours) for creature
+descriptions and spawn rates, realm maps, relic stats and quest rewards, which sorting needs. Shops are found by the
+normal daily scan. To count the items left:
 
 ```sh
 docker compose exec mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT COUNT(*) AS items, SUM(COALESCE(JSON_TYPE(JSON_EXTRACT(stats, \"$.defense\")), \"NULL\") = \"NULL\") AS unread FROM items WHERE stat_type IN (\"Helmet\", \"Armor\", \"Gloves\", \"Boots\", \"Weapon\", \"Shield\", \"Ring\", \"Amulet\", \"Rune\")"'
@@ -372,7 +378,7 @@ came from, and every change it makes to the tables Discord reads can be rolled b
 
   The earlier Tampermonkey relay and its stage-only tokens remain available for manual recovery; the
   scheduled server reader does not need an extension or a relay token.
-  Manual relays should use the regenerated userscript version 1.0.7 for relic/quest detail and item crafting support.
+  Manual relays should use the regenerated userscript version 1.0.8 for relic/quest detail and item crafting support.
 
   Relic and quest details follow the live Guide layouts (captured 2026-11-03). A relic stores its
   location, label/value statistics and Enhancements; a quest stores one section per stage with its

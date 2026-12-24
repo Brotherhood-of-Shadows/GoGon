@@ -133,13 +133,13 @@ test('snapshot crafting ranges convert to the catalog shape', () => {
     assert.equal(snapshotCrafting(null), null);
 });
 
-test('re-queue: only finished pages the fixed parsers have not read', async () => {
-    await db.query("INSERT INTO items (id, name, guideSections) VALUES (901, 'Old', NULL), (902, 'New', '[]')");
-    await db.query("INSERT INTO realms (id, name, connections) VALUES (903, 'Cut', ?), (904, 'Whole', ?)", [JSON.stringify([{ targetRealmId: 1, targetRealmName: 'Grove (Outer' }]), JSON.stringify([{ targetRealmId: 1, targetRealmName: 'Grove (Outer)' }])]);
-    for (const [kind, id] of [['item', 901], ['item', 902], ['realm', 903], ['realm', 904]]) await db.query("INSERT INTO catalog_guide_ids (entity_kind, entity_id, detail_status, first_seen_at, next_detail_at) VALUES (?, ?, 'ok', ?, ?)", [kind, id, '2026-01-01', '2099-01-01']);
-    assert.deepEqual([await requeueGuideDetails(db, 'item'), await requeueGuideDetails(db, 'realm'), await requeueGuideDetails(db, 'item')], [1, 1, 0]);
-    assert.deepEqual((await db.query("SELECT entity_id FROM catalog_guide_ids WHERE detail_status = 'pending' ORDER BY entity_id")).map(row => Number(row.entity_id)), [901, 903]);
-    await assert.rejects(requeueGuideDetails(db, 'quest'));
+test('re-queue: only finished pages last read before the parsers were fixed', async () => {
+    for (const [id, status, checked] of [[901, 'ok', '2026-01-01T00:00:00.000Z'], [902, 'ok', '2099-01-01T00:00:00.000Z'], [903, 'missing', '2026-01-01T00:00:00.000Z']]) {
+        await db.query("INSERT INTO catalog_guide_ids (entity_kind, entity_id, detail_status, detail_checked_at, first_seen_at, next_detail_at) VALUES ('item', ?, ?, ?, ?, ?)", [id, status, checked, '2026-01-01', '2099-01-01']);
+    }
+    assert.deepEqual([await requeueGuideDetails(db, 'item'), await requeueGuideDetails(db, 'item'), await requeueGuideDetails(db, 'realm')], [1, 0, 0]);
+    assert.deepEqual((await db.query("SELECT entity_id FROM catalog_guide_ids WHERE detail_status = 'pending'")).map(row => Number(row.entity_id)), [901]);
+    await assert.rejects(requeueGuideDetails(db, 'spoon'));
 });
 
 test('Discord: register, recover and delete through private modals', async () => {

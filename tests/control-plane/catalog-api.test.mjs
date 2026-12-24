@@ -160,7 +160,7 @@ test('AC-CAT-007: entity detail carries provenance and relations; bad keys and u
     const summary = await req('GET', '/api/catalog/summary', { cookie });
     assert.equal(summary.json.kinds.item.rows >= 2, true);
     assert.equal(summary.json.policy.guide.minDelayMs, 3000);
-    assert.deepEqual(summary.json.guide.map(g => g.entityKind), ['creature', 'item', 'master_realm', 'quest', 'realm', 'relic']);
+    assert.deepEqual(summary.json.guide.map(g => g.entityKind), ['creature', 'item', 'master_realm', 'quest', 'realm', 'relic', 'shop']);
     assert.equal(summary.json.guide[0].display, 'waiting_for_browser', 'never checked and no relay seen');
     assert.equal(summary.json.available.observe_realm, 'contract_unverified');
 });
@@ -337,7 +337,7 @@ test('AC-CAT-008: dashboard state (SSE) carries catalog jobs and guide status', 
     const { cookie } = await session();
     const state = await req('GET', '/api/state', { cookie });
     assert.ok(Array.isArray(state.json.catalog.jobs));
-    assert.equal(state.json.catalog.guide.length, 6);
+    assert.equal(state.json.catalog.guide.length, 7);
     assert.equal(state.json.catalog.available.guide_discovery, null);
     assert.ok(state.json.catalog.coverage.item);
     const current = await req('GET', '/api/catalog/summary', { cookie });
@@ -347,8 +347,8 @@ test('AC-CAT-008: dashboard state (SSE) carries catalog jobs and guide status', 
 test('manual creation accepts only an ID for every Guide kind and exposes incomplete browse/detail records', async () => {
     const { cookie, csrf } = await session();
     const fields = await req('GET', '/api/catalog/manual-fields', { cookie });
-    assert.deepEqual(Object.keys(fields.json.kinds).sort(), ['creature', 'item', 'master_realm', 'quest', 'realm', 'relic']);
-    for (const [index, kind] of ['item', 'creature', 'realm', 'master_realm', 'relic', 'quest'].entries()) {
+    assert.deepEqual(Object.keys(fields.json.kinds).sort(), ['creature', 'item', 'master_realm', 'quest', 'realm', 'relic', 'shop']);
+    for (const [index, kind] of ['item', 'creature', 'realm', 'master_realm', 'relic', 'quest', 'shop'].entries()) {
         const id = 910000 + index;
         const body = { kind, record: { id } };
         const created = await req('POST', '/api/catalog/manual-entries', { cookie, csrf, body });

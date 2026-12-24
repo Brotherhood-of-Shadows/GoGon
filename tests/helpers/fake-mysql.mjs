@@ -199,9 +199,9 @@ function execute(db, sql, params = []) {
         throw Object.assign(new Error(`connect ${fakeMysql.unavailable}`), { code: fakeMysql.unavailable });
     }
     if (!Array.isArray(params)) throw untranslatable(sql, 'non-array parameters');
-    // SQLite cannot ALTER a CHECK. Rebuild the three independent Guide tables, preserving rows
+    // SQLite cannot ALTER a CHECK. Rebuild the tables with a kind allow-list, preserving rows
     // and indexes, so expansion is actually enforced by the fake as well as by MySQL CI.
-    const guideCheck = sql.match(/^ALTER TABLE (catalog_guide_state|catalog_guide_ids|catalog_guide_leases) (?:(?:DROP CHECK `([^`]+)`, )?)ADD CONSTRAINT (\w+) CHECK \(([\s\S]+)\)$/i);
+    const guideCheck = sql.match(/^ALTER TABLE (catalog_guide_state|catalog_guide_ids|catalog_guide_leases|catalog_field_states|catalog_guide_field_updates|catalog_observations) (?:(?:DROP CHECK `([^`]+)`, )?)ADD CONSTRAINT (\w+) CHECK \(([\s\S]+)\)$/i);
     if (guideCheck) {
         const [, table, oldName, newName, clause] = guideCheck;
         const original = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table).sql;
@@ -211,6 +211,7 @@ function execute(db, sql, params = []) {
         let create = original.replace(/^(CREATE TABLE\s+)(?:IF NOT EXISTS\s+)?(?:"[^"]+"|`[^`]+`|\w+)/i, `$1${temporary}`);
         if (old) create = create.replace(old.clause, clause);
         else create = create.replace(/\)\s*$/, `, CONSTRAINT ${newName} CHECK (${clause}))`);
+        db.exec('PRAGMA foreign_keys = OFF'); // dropping the old copy must not cascade to its children
         db.exec('SAVEPOINT guide_check_update');
         try {
             db.exec(create);
@@ -227,6 +228,7 @@ function execute(db, sql, params = []) {
             db.exec('RELEASE guide_check_update');
             return [{ affectedRows: 0, insertId: 0 }, undefined];
         } catch (error) { db.exec('ROLLBACK TO guide_check_update'); db.exec('RELEASE guide_check_update'); throw error; }
+        finally { db.exec('PRAGMA foreign_keys = ON'); }
     }
     const statements = translate(sql);
     let result = statements.length ? undefined : [{ affectedRows: 0, insertId: 0 }, undefined];

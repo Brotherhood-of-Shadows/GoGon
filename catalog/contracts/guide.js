@@ -8,12 +8,13 @@
 // Every kind scans all pages and checks each encountered ID; ordering and maximum IDs never skip work.
 
 export const GUIDE_ORIGIN = 'https://guide.fallensword.com';
-export const GUIDE_KINDS = Object.freeze(['item', 'creature', 'realm', 'master_realm', 'relic', 'quest']);
+export const GUIDE_KINDS = Object.freeze(['item', 'creature', 'realm', 'master_realm', 'relic', 'quest', 'shop']);
 
 /** Code-owned URL shapes. Only a non-negative page index or a positive ID is ever substituted. */
 export const GUIDE_URLS = Object.freeze({
     relic: Object.freeze({ index: '/index.php?cmd=relics&index={page}', detail: '/index.php?cmd=relics&subcmd=view&relic_id={id}', idParam: 'relic_id' }),
     quest: Object.freeze({ index: '/index.php?cmd=quests&index={page}', detail: '/index.php?cmd=quests&subcmd=view&quest_id={id}', idParam: 'quest_id' }),
+    shop: Object.freeze({ index: '/index.php?cmd=shops&index={page}', detail: '/index.php?cmd=shops&subcmd=view&shop_id={id}', idParam: 'shop_id' }),
     item: Object.freeze({
         index: '/index.php?cmd=items&index={page}',
         detail: '/index.php?cmd=items&subcmd=view&item_id={id}',

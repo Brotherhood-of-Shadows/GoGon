@@ -23,7 +23,7 @@ const CHALLENGE = fs.readFileSync('tests/catalog-sync/fixtures/cloudflare-challe
 /** A guide with newest-first indexes of PER_PAGE entries and detail pages built from `db` records. */
 function createSite() {
     const site = {
-        ids: { item: [17050, 17049, 17048, 17047, 17046, 17045, 17044], creature: [7002, 7001], realm: [1200], master_realm: [5], relic: [8], quest: [501] },
+        ids: { item: [17050, 17049, 17048, 17047, 17046, 17045, 17044], creature: [7002, 7001], realm: [1200], master_realm: [5], relic: [8], quest: [501], shop: [33] },
         challengeAt: null,                    // { kind, page } to answer with a Cloudflare challenge
         ascending: false,                     // serve an ascending (order-violating) index
         emptyPage: null,                      // { kind, page } to answer with an empty page
@@ -34,11 +34,14 @@ function createSite() {
         requests: [],
         perPage: PER_PAGE,                    // index entries per page
     };
-    const cmd = { item: 'items', creature: 'creatures', realm: 'realms', master_realm: 'masterrealms', relic: 'relics', quest: 'quests' };
-    const param = { item: 'item_id', creature: 'creature_id', realm: 'realm_id', master_realm: 'masterrealm_id', relic: 'relic_id', quest: 'quest_id' };
+    const cmd = { item: 'items', creature: 'creatures', realm: 'realms', master_realm: 'masterrealms', relic: 'relics', quest: 'quests', shop: 'shops' };
+    const param = { item: 'item_id', creature: 'creature_id', realm: 'realm_id', master_realm: 'masterrealm_id', relic: 'relic_id', quest: 'quest_id', shop: 'shop_id' };
     const nav = '<div><a href="index.php?cmd=items">Items</a></div>';
     const page = body => `<html><body>${nav}<table>${body}</table></body></html>`;
     const details = {
+        shop: id => page(`<tr><td class="tHeader"><b>Pathside Trader</b></td></tr>
+            <tr><td><b>Location:</b></td><td><a href="index.php?cmd=realms&subcmd=view&realm_id=1200">Mountain Path</a> (3,10)</td></tr>
+            <tr><td><table><tr><td title="Item 17048"><a href="index.php?cmd=items&subcmd=view&item_id=17048"><img></a></td></tr><tr><td><small>1,500</small></td><td><img title="Gold"></td></tr></table></td></tr>`),
         // Live Guide layouts (tests/catalog-sync/fixtures/guide-relic-live.html, guide-quest-live.html).
         relic: id => page(`<tr><td colspan="10" class="tHeader"><b>Stone of Echoes</b></td></tr>
             <tr><td><b>Location:</b></td><td colspan="6"><a href="index.php?cmd=realms&subcmd=view&realm_id=1200">Mountain Path</a> (7,9)</td></tr>
@@ -121,7 +124,7 @@ test('manual records stay incomplete through missing pages and become fulfilled 
     const { db, store, guideStore, site, clock } = ctx;
     const service = createCatalogService({ db, store, guideStore });
     await enableJob(store);
-    for (const [kind, id] of [['creature', 7001], ['item', 17048], ['realm', 1200], ['master_realm', 5], ['relic', 8], ['quest', 501]]) {
+    for (const [kind, id] of [['creature', 7001], ['item', 17048], ['realm', 1200], ['master_realm', 5], ['relic', 8], ['quest', 501], ['shop', 33]]) {
         await service.addManualEntry({ kind, record: { id, name: `Temporary ${kind}` } });
         assert.ok((await guideStore.dueDetails(kind, 50)).includes(id));
     }
@@ -132,7 +135,7 @@ test('manual records stay incomplete through missing pages and become fulfilled 
     site.ids.relic = [8];
     clock.t += GUIDE_POLICY.detailRefreshAfterMs + 1;
     await ctx.drain();
-    for (const [kind, id] of [['creature', 7001], ['item', 17048], ['realm', 1200], ['master_realm', 5], ['relic', 8], ['quest', 501]]) {
+    for (const [kind, id] of [['creature', 7001], ['item', 17048], ['realm', 1200], ['master_realm', 5], ['relic', 8], ['quest', 501], ['shop', 33]]) {
         const tracked = await guideStore.getIdState(kind, id);
         assert.equal(tracked.status, 'ok', kind);
         const detail = await service.getEntity(kind, tracked.entityKey ?? String(id));
@@ -485,7 +488,7 @@ test('AC-CAT-011: the daily schedule scans every index while fulfilled details s
     clock.t += 3600_000;
     await drain();
     const detailReads = kind => site.requests.filter(url => url.includes(`cmd=${kind}&subcmd=view`));
-    for (const kind of ['items', 'creatures', 'realms', 'masterrealms', 'relics', 'quests']) {
+    for (const kind of ['items', 'creatures', 'realms', 'masterrealms', 'relics', 'quests', 'shops']) {
         assert.equal(detailReads(kind).length, 0, kind);
         assert.ok(site.requests.some(url => url.includes(`cmd=${kind}&index=0`)), `${kind} starts at page zero`);
     }
@@ -1137,4 +1140,15 @@ test('CAT-TASK-010: the committed userscript is current, scoped to the guide and
     assert.deepEqual(values('match'), ['https://guide.fallensword.com/*']);
     for (const forbidden of [/unsafeWindow/, /@grant\s+none/, /\.innerHTML/, /\bprompt\(/, /localStorage/, /document\.cookie/, /postMessage/]) assert.doesNotMatch(committed, forbidden);
     assert.match(committed, /Authorization: 'Bearer ' \+ token/);
+});
+
+test('shops are discovered, read once and stored with their realm and prices', async () => {
+    const { db, store, guideStore, drain } = await setup();
+    await enableJob(store);
+    await drain();
+    const [shop] = await db.query('SELECT * FROM shops');
+    assert.deepEqual([Number(shop.id), shop.name, Number(shop.realm_id), shop.location, JSON.parse(shop.items)],
+        [33, 'Pathside Trader', 1200, '3,10', [{ itemId: 17048, itemName: 'Item 17048', price: 1500, currency: 'Gold' }]]);
+    assert.equal((await guideStore.getIdState('shop', 33)).status, 'ok');
+    assert.equal((await db.query("SELECT completeness FROM catalog_entities WHERE entity_kind = 'shop' AND entity_key = '33'"))[0].completeness, 'complete');
 });
