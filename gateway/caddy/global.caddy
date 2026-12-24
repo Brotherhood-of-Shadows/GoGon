@@ -1,0 +1,27 @@
+# Global options shared by Caddyfile.bootstrap and Caddyfile.production.
+# Imported inside each file's leading global options block.
+#
+# The admin API listens only on the container's loopback interface: the
+# entrypoint in this same container is its only client ('caddy reload' after a
+# new public certificate is published). compose.yaml never maps
+# port 2019 and no other container shares this network namespace.
+#
+# Caddy's own runtime/error logs are filtered to drop cookies and tokens.
+admin 127.0.0.1:2019
+skip_install_trust
+# Browsers send no SNI when connecting to an IP address (RFC 6066), so the
+# certificate is selected for PUBLIC_HOSTNAME by default.
+default_sni {$PUBLIC_HOSTNAME}
+servers {
+	protocols h1 h2
+}
+log {
+	format filter {
+		wrap json
+		fields {
+			request>headers>Cookie delete
+			request>headers>X-Csrf-Token delete
+			request>headers>Authorization delete
+		}
+	}
+}

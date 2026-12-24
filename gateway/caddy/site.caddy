@@ -1,0 +1,54 @@
+# Snippets shared by Caddyfile.bootstrap and Caddyfile.production.
+# There is deliberately no 'log' directive: access logging stays off.
+
+# Plain-HTTP site. Only Let's Encrypt HTTP-01 challenge files are served, read-only from the
+# acme_webroot volume that the certbot service writes; every other request gets a 308 to the same
+# HTTPS URL. The target is the configured PUBLIC_HOSTNAME, never the client-supplied Host header.
+(acme_http) {
+	handle /.well-known/acme-challenge/* {
+		root * /var/www/acme
+		file_server
+	}
+	handle {
+		redir https://{$PUBLIC_HOSTNAME}{uri} 308
+	}
+}
+
+# The HTTPS site. The importing file supplies the 'tls' directive.
+(public_site) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	# Each app keeps its own content policy.
+	redir /imob /imob/{?query} 308
+	handle_path /imob/* {
+		reverse_proxy imob-caddy:8080 {
+			# IMOB is cookieless and shares the origin with the arena's session.
+			header_up -Cookie
+			header_down -Set-Cookie
+		}
+	}
+
+	redir /arena /arena/{?query} 308
+	handle_path /arena/* {
+		encode zstd gzip
+		reverse_proxy gogon-arena:8080 {
+			# GoGon's arena site gets its own cookie only.
+			header_up Cookie "gg_arena={http.request.cookie.gg_arena}"
+		}
+	}
+
+	# Nothing else is published on this address.
+	handle {
+		respond "Not found" 404
+	}
+
+	# An app that is down answers with a plain, uncached status.
+	handle_errors {
+		header Cache-Control "no-store"
+		header -Server
+		respond "{err.status_code} {err.status_text}"
+	}
+}

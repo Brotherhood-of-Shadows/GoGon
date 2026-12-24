@@ -6,6 +6,7 @@
 #   mysql  - the data-layer, catalog, control-plane, monitor, and notification outbox tests again,
 #            against a real MySQL 8.4
 #            (includes the catalog migration upgrade tests that only run on MySQL)
+#   gateway - the public HTTPS stack (gateway/) serves, rotates its certificate and routes, with a test CA
 #   docker - the production image builds, compose.yaml is valid, and the bundled mysql becomes healthy
 name: CI
 
@@ -72,6 +73,19 @@ jobs:
           "tests/discord-integration/gvg.test.mjs"
           "tests/discord-integration/outbox.test.mjs"
           "tests/health-metrics/*.test.mjs"
+
+  gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: PUBLIC_HOSTNAME=9.9.9.9 ACME_EMAIL=ci@invalid.test docker compose -f gateway/compose.yaml config --quiet
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet cryptography==48.0.1
+      - run: python3 -B -m unittest discover -s gateway/tests -p test_caddy_entrypoint.py
+      - run: bash gateway/tests/tls-integration.sh
 
   docker:
     runs-on: ubuntu-latest

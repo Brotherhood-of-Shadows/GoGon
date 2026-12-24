@@ -10,6 +10,7 @@ _sws_dumps
 backup
 docs/private
 docs/guide_data
+gateway
 tests
 specs
 reconciliation

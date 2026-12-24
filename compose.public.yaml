@@ -1,6 +1,6 @@
 # compose.public.yaml - specs/tasks/2026-12-arena.md
-# The public arena site, reached through the Caddy of the separate cookbook project
-# (network imob_proxy, path /arena/). Enable it with this line in .env:
+# The public arena site, reached through the public gateway (gateway/, network imob_proxy,
+# path /arena/). Enable it with this line in .env:
 #   COMPOSE_FILE=compose.yaml:compose.public.yaml
 # It gets the MySQL account and its own two settings only: no game, Discord or dashboard secret.
 # Both of its networks are internal, so it cannot reach the internet or the dashboard.

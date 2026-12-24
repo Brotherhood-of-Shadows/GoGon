@@ -1,0 +1,23 @@
+# BOOTSTRAP configuration. Used only until the certbot service
+# has published a verified public IP certificate into /etc/caddy/certs. It
+# exists so that Caddy can answer Let's Encrypt HTTP-01 challenges on port 80
+# before the first certificate exists.
+#
+# The HTTPS site uses Caddy's local CA, which browsers do not trust. That is
+# NEVER an acceptance result and never a tester workflow: while this file is
+# active the entrypoint logs "tls-mode=bootstrap" and the caddy health check
+# reports unhealthy.
+{
+	import global.caddy
+}
+
+import site.caddy
+
+http://{$PUBLIC_HOSTNAME} {
+	import acme_http
+}
+
+https://{$PUBLIC_HOSTNAME} {
+	tls internal
+	import public_site
+}

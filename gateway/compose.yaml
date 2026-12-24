@@ -1,0 +1,91 @@
+# gateway/compose.yaml - specs/tasks/2026-12-public-gateway.md
+# The VPS's public HTTPS entrance (ports 80 and 443): /imob/ and /arena/. Moved here from the
+# cookbook project. It is a separate Compose project, so updating GoGon never takes the sites down.
+#   cd gateway && docker compose up -d --build
+# caddy and certbot run cookbook's own scripts, names included: certbot's stored renewal settings
+# contain the path /var/lib/cookbook-certbot and the certificate name cookbook-ip.
+name: gateway
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  caddy:
+    build: ./caddy
+    restart: unless-stopped
+    environment:
+      PUBLIC_HOSTNAME: ${PUBLIC_HOSTNAME:?Set PUBLIC_HOSTNAME in gateway/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+      - acme_webroot:/var/www/acme:ro
+      - ip_certificates:/etc/caddy/certs:ro
+    networks:
+      edge: {}
+      imob_proxy: {}
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    # Healthy only once the public certificate is loaded and the certificate watcher is alive.
+    healthcheck:
+      test: ["CMD-SHELL", "grep -qx production /tmp/cookbook-tls-mode && [ -n \"$$(find /tmp/cookbook-tls-mode -mmin -3)\" ]"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30m
+    logging: *logging
+
+  # Obtains and renews the public IP certificate. No published port, Docker socket or other secret.
+  certbot:
+    build: ./certbot
+    restart: unless-stopped
+    user: "65532:0"
+    environment:
+      PUBLIC_HOSTNAME: ${PUBLIC_HOSTNAME:?Set PUBLIC_HOSTNAME in gateway/.env}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in gateway/.env}
+    volumes:
+      - certbot_state:/var/lib/cookbook-certbot
+      - acme_webroot:/var/www/acme
+      - ip_certificates:/certs
+    networks:
+      - edge
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    # Unhealthy with no valid certificate, or fewer than 48 hours left on it.
+    healthcheck:
+      test: ["CMD", "python3", "/opt/cookbook/certtool.py", "health", "/certs", "${PUBLIC_HOSTNAME}", "--min-hours", "48"]
+      interval: 5m
+      timeout: 20s
+      retries: 1
+      start_period: 30m
+    logging: *logging
+
+networks:
+  edge: {}
+  # Create once with: docker network create --internal imob_proxy
+  imob_proxy:
+    external: true
+
+volumes:
+  caddy_data:
+  caddy_config:
+  acme_webroot:
+  # The certificate and its renewal state, created by cookbook. External, so nothing run in this
+  # project deletes them. On a new server, create both first with: docker volume create <name>
+  certbot_state:
+    external: true
+    name: cookbook_certbot_state
+  ip_certificates:
+    external: true
+    name: cookbook_ip_certificates

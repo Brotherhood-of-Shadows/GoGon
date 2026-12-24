@@ -1,0 +1,21 @@
+# PRODUCTION configuration: the publicly trusted Let's Encrypt
+# IP-address certificate for PUBLIC_HOSTNAME, loaded from the read-only
+# ip_certificates volume that the certbot service publishes atomically.
+# Caddy never issues or renews this certificate itself; the entrypoint reloads
+# this file after certbot publishes a replacement.
+{
+	import global.caddy
+}
+
+import site.caddy
+
+http://{$PUBLIC_HOSTNAME} {
+	import acme_http
+}
+
+https://{$PUBLIC_HOSTNAME} {
+	tls /etc/caddy/certs/current/fullchain.pem /etc/caddy/certs/current/privkey.pem {
+		protocols tls1.2 tls1.3
+	}
+	import public_site
+}

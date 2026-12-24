@@ -242,8 +242,8 @@ what the VPS runs.
 
 ### Arena site and `/arena-register`, `/arena-recovery`, `/arena-delete`
 
-The public arena site is the `arena` service in `compose.public.yaml`. It publishes no port: the Caddy of
-the cookbook project serves it at `/arena/` over the shared `imob_proxy` network, and it receives only the
+The public arena site is the `arena` service in `compose.public.yaml`. It publishes no port: the
+public gateway (below) serves it at `/arena/` over the shared `imob_proxy` network, and it receives only the
 MySQL account and its own settings. Add to `.env`:
 
 ```dotenv
@@ -252,14 +252,12 @@ GG_ARENA_URL=https://<public address>/arena/         # with the final slash
 GG_ARENA_MASTER_DISCORD_ID=<your Discord user ID>    # this account sees everyone's history
 ```
 
-Then start GoGon first (it applies migration 025), queue the items for a new Guide read, and start the
-cookbook Caddy with the `/arena/` route:
+Then start GoGon (it applies the migrations) and queue the items for a new Guide read:
 
 ```sh
 docker network inspect imob_proxy >/dev/null 2>&1 || docker network create --internal imob_proxy
 docker compose up -d --build
 docker compose run --rm gogon node scripts/requeue_guide_details.mjs item
-cd ~/cookbook/cookbook-deployment && docker compose up -d --build --no-deps caddy
 ```
 
 The fsdatabase snapshot and Guide reads made before 2026-12-24 have no Defense or Damage for any item, so
@@ -272,6 +270,45 @@ normal daily scan. To count the items left:
 ```sh
 docker compose exec mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT COUNT(*) AS items, SUM(COALESCE(JSON_TYPE(JSON_EXTRACT(stats, \"$.defense\")), \"NULL\") = \"NULL\") AS unread FROM items WHERE stat_type IN (\"Helmet\", \"Armor\", \"Gloves\", \"Boots\", \"Weapon\", \"Shield\", \"Ring\", \"Amulet\", \"Rune\")"'
 ```
+
+### Public gateway
+
+`gateway/` is the VPS's HTTPS entrance: Caddy on ports 80 and 443 routes `/imob/` and `/arena/`, answers
+404 to everything else, and certbot renews the certificate for the public IP. It is its own Compose
+project, so updating GoGon or IMOB does not restart it. IMOB stays in its own project and must run with its
+`compose.public.yaml`.
+
+It took over from the cookbook project and keeps using cookbook's certificate volumes,
+`cookbook_certbot_state` and `cookbook_ip_certificates`. **Never delete those two volumes.**
+
+Prepare it while cookbook is still serving (nothing changes yet). Adjust the paths to your checkouts:
+
+```sh
+cd ~/GoGon/gateway
+grep -E '^(PUBLIC_HOSTNAME|ACME_EMAIL)=' ~/cookbook/cookbook-deployment/.env > .env && chmod 600 .env
+docker compose build
+```
+
+Switch. The sites are down between the two commands, normally for seconds. Cookbook itself goes offline;
+its database and images are kept:
+
+```sh
+docker compose --project-directory ~/cookbook/cookbook-deployment stop caddy certbot
+docker compose up -d
+docker compose ps                                   # caddy turns healthy within about a minute
+curl -fsS https://<public address>/imob/api/health
+curl -fsS https://<public address>/arena/api/health
+```
+
+To go back: `docker compose down`, then
+`docker compose --project-directory ~/cookbook/cookbook-deployment start caddy certbot`. The two stacks must
+never run together: they use the same ports and the same certificate state.
+
+Check the certificate with `docker compose exec certbot cookbook-certbot status`, and rehearse a renewal
+without touching it with `docker compose exec certbot cookbook-certbot dry-run`. If the VPS gets a new
+address, certbot stops renewing; stop the gateway, change `PUBLIC_HOSTNAME`, replace the two certificate
+volumes with empty ones of the same names and start it again. On a new server, create the two volumes and
+the `imob_proxy` network first.
 
 ## 6. Catalog (`catalog-sync-v1`)
 
