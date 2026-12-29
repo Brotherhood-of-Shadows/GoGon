@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Discord `/guide` and `/chests` are removed: the guide and chests pages of the GoGon site replace them. Chests are still recorded and the catalog is still collected.
 - Beat a Player: finds gear for players who wear only epics, or epics next to a set or two.
 - Beat a Player: for a cloaked player it now tries every combination of sets with at most two single items against the red numbers, and shows the six best guesses. It can take a minute.
 - Beat a Player: guild structures (Battle Totem, Armory, Weaponsmith, Health Shrine and the five that add 0.1% per level) count for both players, apart from the relics. Relics also raise the points structures give, and the 0.1% structures raise the result, as on real profiles. The five guild achievements that add 2% have a checkbox each. Rage, Keen Edge, Coordinated Attack and Epic Forge now add up with the guild exactly as in the game, and so does Health with Great Vigor, Aura of Protection and Perfect Fit. Layered Armor, Epic Craft and the Enchant buffs add up as on real profiles. Enhancements count up to 150 in total. The 175, 209 and composed presets leave out buffs that only come from potions (marked in the list), and with Epic Craft on the red number holds all crafting.

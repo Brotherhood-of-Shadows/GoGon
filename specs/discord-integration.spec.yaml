@@ -4,15 +4,19 @@
 spec:
   id: "discord-integration-v1"
   status: draft
-  version: "1.11.0"
+  version: "1.12.0"
   created: "2026-09-22"
-  updated: "2026-12-24"
+  updated: "2026-12-29"
 
   version_policy:
     sync_group: "api-surface"
     depends_on: ["business-domain", "security"]
 
   changelog:
+    - version: "1.12.0"
+      date: "2026-12-29"
+      changes:
+        - "Owner decision: /guide and /chests are removed from Discord, because the GoGon site's guide and chests pages replace them. AC-DISC-007 and AC-DISC-008 are withdrawn."
     - version: "1.11.0"
       date: "2026-12-24"
       changes:
@@ -76,7 +80,7 @@ domain:
   name: "Discord Integration, Commands & Webhook Delivery"
   description: |
     Handles Discord Bot lifecycle, gateway connection, slash command interactions (/buff, /bebuff,
-    /checkbuffs, /gvgcooldown, /guide), permissions/role gating, and the outbound webhook delivery pipeline
+    /checkbuffs, /gvgcooldown, /about, /gogon-*), permissions/role gating, and the outbound webhook delivery pipeline
     incorporating rate-limited sequential queues and burst message batching (up to 10 embeds per payload).
 
   id: discord-integration
@@ -86,7 +90,7 @@ domain:
   constitution_ref: specs/constitution.yaml
   boundary: 'Handles Discord Bot lifecycle, gateway connection, slash command interactions (/buff, /bebuff,
 
-    /checkbuffs, /gvgcooldown, /guide), permissions/role gating, and the outbound webhook delivery pipeline
+    /checkbuffs, /gvgcooldown, /about, /gogon-*), permissions/role gating, and the outbound webhook delivery pipeline
 
     incorporating rate-limited sequential queues and burst message batching (up to 10 embeds per payload).'
   current_implementation: Monitor alerts are claimed into the MySQL notification outbox and delivered through the
@@ -99,9 +103,8 @@ domain:
     scenarios:
     - given: Valid GG_DISCORD_TOKEN, GG_DISCORD_APP_ID, and GG_DISCORD_GUILD_ID in .env
       when: setupDiscord() is called during startup
-      then: Registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /guide (including the browse subcommand group),
-        /about, /chests, /gogon-register, /gogon-recovery and /gogon-delete with Discord REST API and binds interaction event listeners, including /guide autocomplete and guide
-        components
+      then: Registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /about, /gogon-register, /gogon-recovery and
+        /gogon-delete with Discord REST API and binds interaction event listeners
     - given: Discord credentials missing from .env
       when: setupDiscord() is evaluated in app.mjs
       then: Logs warning and skips bot initialization without preventing scraper engine execution
@@ -157,44 +160,6 @@ domain:
     - given: Application initiates shutdown while messages are in batch queue
       when: flushAllBatches() is called
       then: Immediately posts all pending batched embeds synchronously before process termination
-  - id: AC-DISC-007
-    statement: Catalog look-ups with /guide (specs/tasks/2026-11-discord-guide.md)
-    scenarios:
-    - given: A member types in a /guide subcommand's name option
-      when: Discord requests autocomplete
-      then: Responds within the interaction deadline with at most 25 catalog matches labelled name and hint;
-        a catalog failure or a 2.5 s deadline yields no choices and one WARN without the typed text
-    - given: A member picks or types an entry
-      when: The command runs
-      then: Replies ephemerally with the entry's card from MySQL (badge when incomplete), relation menus and Share;
-        an exact name match opens directly, several open a picker, none offers up to 5 suggestions
-    - given: A member uses a card menu, stage button or Share
-      when: The component interaction arrives, possibly after a restart
-      then: On the requester's ephemeral card, menus and stages update that message; Share posts the whole card
-        publicly with its menus and stage buttons but no Share button and no mentions; on a shared post, menus and
-        stages reply with a private card and leave the post unchanged; a malformed custom_id expires and a deleted
-        entry is reported, both ephemerally
-    - given: The catalog database is unavailable
-      when: Any /guide interaction runs
-      then: Replies ephemerally that guide data is unavailable and logs one ERR with operation and kind only; no
-        request reaches the game or guide.fallensword.com
-  - id: AC-DISC-008
-    statement: Filtered, paged catalog lists with /guide browse (specs/tasks/2026-11-guide-browse.md)
-    scenarios:
-    - given: A member types in a /guide browse text or realm filter
-      when: Discord requests autocomplete
-      then: Responds with at most 25 stored values (rarity, type, class) or catalog entries (realm, master realm); a
-        failure or the 2.5 s deadline yields no choices and one WARN naming kind and option, without the typed text
-    - given: A member runs /guide browse <kind> with filters
-      when: The command runs
-      then: Resolves typed values to their stored spelling or entry, then replies ephemerally with page 1 of at most 10
-        entries in level-ascending order with filters, hints, an Incomplete marker, page and match counts; an unknown
-        value or realm is reported instead of an empty list
-    - given: A member uses ◀ ▶, the entry select or Share on a list, possibly after a restart
-      when: The component interaction arrives
-      then: On the requester's private list paging updates that message; the select opens a new private card; Share
-        posts the page publicly with paging and select but no Share button and no mentions; on a shared post paging
-        replies with a private list and the post never changes; malformed list state expires without a catalog read
   dependencies:
   - domain_ref: specs/auth-session.spec.yaml
     relationship: Slash commands invoke getBuffs and API calls through session layer.
@@ -268,7 +233,7 @@ acceptance_criteria:
     description: "Slash command registration and command routing"
     given: "Valid GG_DISCORD_TOKEN, GG_DISCORD_APP_ID, and GG_DISCORD_GUILD_ID in .env"
     when: "setupDiscord() is called during startup"
-    then: "Registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /guide (including the browse subcommand group), /about, /chests, /gogon-register, /gogon-recovery and /gogon-delete with Discord REST API and binds interaction event listeners, including /guide autocomplete and guide components"
+    then: "Registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /about, /gogon-register, /gogon-recovery and /gogon-delete with Discord REST API and binds interaction event listeners"
     error_cases:
       - given: "Discord credentials missing from .env"
         when: "setupDiscord() is evaluated in app.mjs"

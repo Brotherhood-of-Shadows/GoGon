@@ -1,15 +1,12 @@
 // catalog/catalogReader.js - specs/tasks/2026-11-guide-catalog-reader.md
-// Read-only views of the local catalog for the Discord guide and the owner dashboard. Search, cards
-// and browse lists (specs/tasks/2026-11-guide-browse.md) read serving rows through code-owned column
-// lists and relation queries; caller text is only ever a bound parameter. Nothing here reaches the
-// game or guide.fallensword.com, and no provenance, run or Guide-attempt state leaves this module.
+// Read-only views of the local catalog for the site's guide page and the owner dashboard, read through
+// code-owned column lists and relation queries; caller text is only ever a bound parameter. Nothing
+// here reaches the game or guide.fallensword.com, and no provenance, run or Guide-attempt state
+// leaves this module.
 import { CatalogError } from '../_gg_data/handler/catalogStore.js';
 
 export const BROWSE_KINDS = Object.freeze(['item', 'creature', 'realm', 'master_realm', 'relic', 'quest', 'shop']);
-export const MAX_SEARCH_RESULTS = 25;
 export const MAX_RELATED = 25;
-export const MAX_QUERY_LENGTH = 64;
-const SEARCH_CANDIDATES = 200;
 const MAX_JSON_OUT = 16 * 1024;
 const MAX_ID = Number.MAX_SAFE_INTEGER;
 
@@ -35,7 +32,7 @@ export const SERVING = Object.freeze({
 const INT_COLUMNS = new Set(['id', 'min_level', 'master_realm_id', 'setId', 'realm_id']);
 
 /** A LIKE substring pattern for `ESCAPE '!'`; % and _ in the text match literally. */
-export const likePattern = (text, { prefix = false } = {}) => `${prefix ? '' : '%'}${text.replace(/[!%_]/g, m => `!${m}`)}%`;
+export const likePattern = text => `%${text.replace(/[!%_]/g, m => `!${m}`)}%`;
 
 /** One serving column as returned to callers: integers as numbers, JSON parsed (bounded), text capped. */
 export function cellValue(col, value, spec) {
@@ -122,38 +119,13 @@ function validId(id) {
     if (!Number.isSafeInteger(id) || id < 1 || id > MAX_ID) throw new CatalogError('invalid', 'ID must be a positive integer.', { field: 'id' });
 }
 
-// Short text that tells same-named entries apart in search results.
-function searchHint(kind, row) {
-    const stats = asObject(cellValue('stats', row.stats ?? null, { json: ['stats'] }));
-    const level = value => (int(value) === null ? null : `Lvl ${int(value)}`);
-    const parts = {
-        item: [text(stats.type, 64), text(row.rarity, 64), level(stats.level)],
-        creature: [text(stats.class, 64), level(stats.level)],
-        realm: [level(row.min_level)],
-        master_realm: [level(row.min_level)],
-        relic: [text(row.realm_name)],
-        quest: [text(row.realm_name), level(row.min_level)],
-        shop: [text(row.realm_name)],
-    }[kind];
-    return parts.filter(Boolean).join(' • ').slice(0, 100);
-}
-
-// --- browse (specs/tasks/2026-11-guide-browse.md) ----------------------------------------------
-export const BROWSE_PAGE_SIZE = 10;
-export const MAX_BROWSE_PAGE = 9999;
-export const MAX_BROWSE_LEVEL = 1_000_000;
-const MAX_FILTER_TEXT = 64;
-
-const LEVELS = [{ key: 'minLevel', type: 'level' }, { key: 'maxLevel', type: 'level' }];
-
 // A whole number inside a JSON text column; NULL for anything else, so no stored row can fail a list.
 const jsonNumber = (column, path) => `CASE WHEN JSON_VALID(${column}) THEN CASE WHEN JSON_TYPE(JSON_EXTRACT(${column}, '$.${path}')) = 'INTEGER' THEN JSON_VALUE(${column}, '$.${path}' RETURNING SIGNED) END END`;
 const STAT_NAMES = { attack: 'Attack', defense: 'Defense', armor: 'Armor', damage: 'Damage', hp: 'HP', xpGain: 'XP Gain', stamina: 'Stamina', staminaGain: 'Stamina Gain', goldGain: 'Gold Gain' };
 const RANGE_NAMES = { xp: 'XP', gold: 'Gold', attack: 'Attack', defense: 'Defense', armor: 'Armor', damage: 'Damage', hp: 'HP' };
 const numbers = (names, sql) => Object.fromEntries(Object.entries(names).map(([key, label]) => [key, { label, sql: sql(key) }]));
-/** The stored numbers each kind can be sorted by; `level` and `name` are added where they apply.
- * Creature stats are ranges and sort by their highest value. */
-export const BROWSE_NUMBERS = Object.freeze({
+/** The stored numbers index() lists per kind. Creature stats are ranges and count by their highest value. */
+const BROWSE_NUMBERS = Object.freeze({
     item: numbers(STAT_NAMES, key => jsonNumber('s.stats', key)),
     creature: numbers(RANGE_NAMES, key => jsonNumber('s.stats', `${key}.max`)),
     realm: {}, master_realm: {}, shop: {},
@@ -164,45 +136,19 @@ export const BROWSE_NUMBERS = Object.freeze({
 const RANKS = { Champion: ['%(Champion)'], Elite: ['%(Elite)'], 'Super Elite': ['%(Super Elite)'], Legendary: ['%(Legendary)', '% LE)', '%(LE)'], Titan: ['%Titan)'] };
 const rankSql = patterns => `(${patterns.map(pattern => `s.name LIKE '${pattern}'`).join(' OR ')})`;
 const RANK_SQL = { ...Object.fromEntries(Object.entries(RANKS).map(([rank, patterns]) => [rank, rankSql(patterns)])), Normal: `NOT ${rankSql(Object.values(RANKS).flat())}` };
-export const CREATURE_RANKS = Object.freeze(['Normal', ...Object.keys(RANKS)]);
-const SORTED_BY_REALM = new Set(['relic', 'shop']);
-export const browseSorts = kind => [SORTED_BY_REALM.has(kind) ? 'realm' : 'level', 'name', ...Object.keys(BROWSE_NUMBERS[kind])];
-// Added after each kind's own filters: any stored text, the order, and bounds on the sorted number.
-const common = kind => [{ key: 'text', type: 'text' }, { key: 'sort', type: 'choice', values: browseSorts(kind) }, { key: 'order', type: 'choice', values: ['asc', 'desc'] },
-    ...(Object.keys(BROWSE_NUMBERS[kind]).length ? [{ key: 'minValue', type: 'amount' }, { key: 'maxValue', type: 'amount' }] : [])];
-export const MAX_BROWSE_AMOUNT = 1e12;
-/** Each kind's browse filters, in the order list state encodes them. */
-export const BROWSE_FILTERS = Object.freeze({
-    item: Object.freeze([{ key: 'rarity', type: 'text' }, { key: 'type', type: 'text' }, ...LEVELS, ...common('item')]),
-    creature: Object.freeze([{ key: 'class', type: 'text' }, ...LEVELS, { key: 'rank', type: 'choice', values: CREATURE_RANKS }, ...common('creature')]),
-    realm: Object.freeze([{ key: 'masterRealm', type: 'id' }, ...LEVELS, ...common('realm')]),
-    master_realm: Object.freeze([...LEVELS, ...common('master_realm')]),
-    relic: Object.freeze([{ key: 'realm', type: 'id' }, ...common('relic')]),
-    quest: Object.freeze([{ key: 'realm', type: 'id' }, ...LEVELS, ...common('quest')]),
-    shop: Object.freeze([{ key: 'realm', type: 'id' }, ...common('shop')]),
-});
 
-// Code-owned SQL per kind: `match` fragments take exactly one bound value; `values` are the
-// columns whose distinct stored values autocomplete text filters. Item type/level and creature
-// class/level come from migration 023's indexed virtual columns. `text` lists the columns the text
-// filter reads.
-// shortcut: the text filter and number sorts read every row of the kind; index them if a list gets slow.
+// Item type/level and creature class/level come from migration 023's indexed virtual columns.
 const BROWSE_SQL = Object.freeze({
-    item: { cols: 's.id, s.name, s.rarity, s.stats', from: 'items s', level: 's.stat_level', text: 's.name, s.setName, s.enhancements, s.droppedBy, s.guideSections',
-        match: { rarity: 's.rarity = ?', type: 's.stat_type = ?' }, values: { rarity: ['items', 'rarity'], type: ['items', 'stat_type'] } },
-    creature: { cols: 's.id, s.name, s.stats', from: 'creatures s', level: 's.stat_level', text: 's.name, s.description, s.enhancements, s.droppedItems, s.guideSections',
-        match: { class: 's.stat_class = ?' }, values: { class: ['creatures', 'stat_class'] } },
-    realm: { cols: 's.id, s.name, s.min_level', from: 'realms s', level: 's.min_level', text: 's.name, s.shops, s.map_objects', match: { masterRealm: 's.master_realm_id = ?' }, refs: { masterRealm: 'master_realms' } },
-    master_realm: { cols: 's.id, s.name, s.min_level', from: 'master_realms s', level: 's.min_level', text: 's.name, s.connected_realms', match: {} },
-    relic: { cols: 's.id, s.name, s.realm_id, r.name AS realm_name', from: 'relics s LEFT JOIN realms r ON r.id = s.realm_id', level: null, text: 's.name, s.details',
-        match: { realm: 's.realm_id = ?' }, refs: { realm: 'realms' } },
-    shop: { cols: 's.id, s.name, s.realm_id, r.name AS realm_name', from: 'shops s LEFT JOIN realms r ON r.id = s.realm_id', level: null, text: 's.name, s.items',
-        match: { realm: 's.realm_id = ?' }, refs: { realm: 'realms' } },
-    quest: { cols: 's.id, s.name, s.realm_id, s.min_level, r.name AS realm_name', from: 'quests s LEFT JOIN realms r ON r.id = s.realm_id', level: 's.min_level', text: 's.name, s.details',
-        match: { realm: 's.realm_id = ?' }, refs: { realm: 'realms' } },
+    item: { from: 'items s', level: 's.stat_level' },
+    creature: { from: 'creatures s', level: 's.stat_level' },
+    realm: { from: 'realms s', level: 's.min_level' },
+    master_realm: { from: 'master_realms s', level: 's.min_level' },
+    relic: { from: 'relics s LEFT JOIN realms r ON r.id = s.realm_id', level: null },
+    shop: { from: 'shops s LEFT JOIN realms r ON r.id = s.realm_id', level: null },
+    quest: { from: 'quests s LEFT JOIN realms r ON r.id = s.realm_id', level: 's.min_level' },
 });
 
-const RANK_CASE = `CASE ${CREATURE_RANKS.map(rank => `WHEN ${RANK_SQL[rank]} THEN '${rank}'`).join(' ')} END`;
+const RANK_CASE = `CASE ${Object.keys(RANK_SQL).map(rank => `WHEN ${RANK_SQL[rank]} THEN '${rank}'`).join(' ')} END`;
 // What index() adds to each kind's level and BROWSE_NUMBERS: text groups, and the names of related entries.
 const INDEX_SQL = Object.freeze({
     item: { groups: { Type: 's.stat_type', Rarity: 's.rarity', Set: 's.setName' }, stored: 's.enhancements', setBonus: 's.setBonuses',
@@ -228,90 +174,11 @@ function enhancementValues(list, suffix = '') {
 // The fsdatabase snapshot escapes some apostrophes: Mentu\'s Set.
 const plainName = value => (value === null || value === undefined ? null : String(value).replaceAll("\\'", "'"));
 
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
-const invalidFilter = (key, message) => new CatalogError('invalid', message, { field: key });
-
-/** Validated browse filters: only the kind's keys, levels ordered min <= max.
- * @param {string} kind Catalog kind.
- * @param {object} filters Raw filters.
- * @returns {object} Normalized filters (unset keys omitted).
- */
-export function normalizeBrowseFilters(kind, filters = {}) {
-    validKind(kind);
-    if (!filters || typeof filters !== 'object' || Array.isArray(filters)) throw invalidFilter('filters', 'Filters must be an object.');
-    const allowed = new Map(BROWSE_FILTERS[kind].map(filter => [filter.key, filter]));
-    const out = {};
-    for (const [key, value] of Object.entries(filters)) {
-        if (value === undefined || value === null) continue;
-        const { type, values } = allowed.get(key) ?? {};
-        if (!type) throw invalidFilter(key, 'Unknown filter.');
-        if (type === 'text' && !(typeof value === 'string' && value.length >= 1 && value.length <= MAX_FILTER_TEXT && !CONTROL_CHARS.test(value))) throw invalidFilter(key, `Filter text must be 1-${MAX_FILTER_TEXT} characters.`);
-        if (type === 'id' && !(Number.isSafeInteger(value) && value >= 1)) throw invalidFilter(key, 'ID must be a positive integer.');
-        if (type === 'level' && !(Number.isSafeInteger(value) && value >= 0 && value <= MAX_BROWSE_LEVEL)) throw invalidFilter(key, `Level must be 0-${MAX_BROWSE_LEVEL}.`);
-        if (type === 'choice' && !values.includes(value)) throw invalidFilter(key, 'Unknown choice.');
-        if (type === 'amount' && !(Number.isSafeInteger(value) && value >= 0 && value <= MAX_BROWSE_AMOUNT)) throw invalidFilter(key, `Value must be 0-${MAX_BROWSE_AMOUNT}.`);
-        out[key] = value;
-    }
-    if ((out.minValue !== undefined || out.maxValue !== undefined) && !BROWSE_NUMBERS[kind][out.sort]) throw invalidFilter('sort', 'A minimum or maximum value needs a stat to sort by.');
-    if (out.minValue !== undefined && out.maxValue !== undefined && out.minValue > out.maxValue) [out.minValue, out.maxValue] = [out.maxValue, out.minValue];
-    if (out.minLevel !== undefined && out.maxLevel !== undefined && out.minLevel > out.maxLevel) [out.minLevel, out.maxLevel] = [out.maxLevel, out.minLevel];
-    return out;
-}
-
-function browseWhere(kind, filters) {
-    const sql = BROWSE_SQL[kind];
-    const clauses = ['s.name IS NOT NULL'];
-    const params = [];
-    for (const { key } of BROWSE_FILTERS[kind]) {
-        if (filters[key] === undefined) continue;
-        if (key === 'minLevel') clauses.push(`${sql.level} >= ?`);
-        else if (key === 'maxLevel') clauses.push(`${sql.level} <= ?`);
-        else if (key === 'minValue') clauses.push(`${BROWSE_NUMBERS[kind][filters.sort].sql} >= ?`);
-        else if (key === 'maxValue') clauses.push(`${BROWSE_NUMBERS[kind][filters.sort].sql} <= ?`);
-        else if (key === 'text') { clauses.push(`LOWER(CONCAT_WS(' ', ${sql.text})) LIKE ? ESCAPE '!'`); params.push(likePattern(filters.text.trim().toLowerCase())); continue; }
-        else if (key === 'rank') { clauses.push(RANK_SQL[filters.rank]); continue; }
-        else if (key === 'sort' || key === 'order') continue;
-        else clauses.push(sql.match[key]);
-        params.push(filters[key]);
-    }
-    return { where: clauses.join(' AND '), params };
-}
-
-// Numbers list highest first unless asked otherwise; levels, names and realms lowest first. Entries
-// without a value come last either way.
-function browseOrder(kind, { sort, order }) {
-    const number = BROWSE_NUMBERS[kind][sort]?.sql;
-    const column = number ?? (sort === 'name' ? 's.name' : SORTED_BY_REALM.has(kind) ? 'r.name' : BROWSE_SQL[kind].level);
-    const direction = (order ?? (number ? 'desc' : 'asc')).toUpperCase();
-    return `${column} IS NULL, ${column} ${direction}, s.name, s.id`;
-}
-
-function valueColumn(kind, key) {
-    validKind(kind);
-    const column = BROWSE_SQL[kind].values?.[key];
-    if (!column) throw invalidFilter(key, 'This filter has no stored values.');
-    return column;
-}
-
-const SEARCH_SQL = Object.freeze({
-    item: { cols: 's.id, s.name, s.rarity, s.stats', from: 'items s' },
-    creature: { cols: 's.id, s.name, s.stats', from: 'creatures s' },
-    realm: { cols: 's.id, s.name, s.min_level', from: 'realms s' },
-    master_realm: { cols: 's.id, s.name, s.min_level', from: 'master_realms s' },
-    relic: { cols: 's.id, s.name, r.name AS realm_name', from: 'relics s LEFT JOIN realms r ON r.id = s.realm_id' },
-    quest: { cols: 's.id, s.name, s.min_level, r.name AS realm_name', from: 'quests s LEFT JOIN realms r ON r.id = s.realm_id' },
-    shop: { cols: 's.id, s.name, r.name AS realm_name', from: 'shops s LEFT JOIN realms r ON r.id = s.realm_id' },
-});
-
 /**
  * @param {{db: {query: Function}}} deps Migrated catalog connection (read-only use).
- * @returns {{index: Function, search: Function, findExact: Function, card: Function, browse: Function, filterValues: Function,
- *     resolveFilterValue: Function}} Reader.
+ * @returns {{index: Function, card: Function}} Reader.
  */
 export function createCatalogReader({ db }) {
-    const searchResult = (kind, row) => ({ kind, id: Number(row.id), name: text(row.name) ?? `#${row.id}`, hint: searchHint(kind, row) });
-
     async function completenessOf(kind, row) {
         const [state] = await db.query('SELECT completeness, incomplete_reason FROM catalog_entities WHERE entity_kind = ? AND entity_key = ?', [kind, servingKey(kind, row)]);
         if (!state?.completeness) return { completeness: null, reasons: [] };
@@ -455,46 +322,6 @@ export function createCatalogReader({ db }) {
             };
         },
 
-        /** AC-1: up to 25 entries whose names contain the text; prefix matches first, then shorter names.
-         * @param {string} kind Catalog kind.
-         * @param {string} query 0-64 characters; empty returns the newest entries.
-         * @returns {Promise<Array<{kind: string, id: number, name: string, hint: string}>>} Results.
-         */
-        async search(kind, query) {
-            validKind(kind);
-            if (typeof query !== 'string' || query.length > MAX_QUERY_LENGTH) throw new CatalogError('invalid', `Query must be at most ${MAX_QUERY_LENGTH} characters.`, { field: 'query' });
-            const sql = SEARCH_SQL[kind];
-            const needle = query.trim().toLowerCase();
-            if (!needle) {
-                const rows = await db.query(`SELECT ${sql.cols} FROM ${sql.from} WHERE s.name IS NOT NULL ORDER BY s.id DESC LIMIT ${MAX_SEARCH_RESULTS}`);
-                return rows.map(row => searchResult(kind, row));
-            }
-            const rows = await db.query(
-                `SELECT ${sql.cols} FROM ${sql.from} WHERE LOWER(s.name) LIKE ? ESCAPE '!'
-                 ORDER BY CASE WHEN LOWER(s.name) LIKE ? ESCAPE '!' THEN 0 ELSE 1 END, s.id LIMIT ${SEARCH_CANDIDATES}`,
-                [likePattern(needle), likePattern(needle, { prefix: true })]);
-            return rows
-                .map(row => ({ row, name: String(row.name ?? '') }))
-                .sort((a, b) => Number(!a.name.toLowerCase().startsWith(needle)) - Number(!b.name.toLowerCase().startsWith(needle))
-                    || a.name.length - b.name.length || Number(a.row.id) - Number(b.row.id))
-                .slice(0, MAX_SEARCH_RESULTS)
-                .map(({ row }) => searchResult(kind, row));
-        },
-
-        /** Entries whose whole name matches case-insensitively (a typed name not picked from autocomplete).
-         * @param {string} kind Catalog kind.
-         * @param {string} name 1-64 characters.
-         * @returns {Promise<Array<{kind: string, id: number, name: string, hint: string}>>} At most 25.
-         */
-        async findExact(kind, name) {
-            validKind(kind);
-            const needle = typeof name === 'string' ? name.trim().toLowerCase() : '';
-            if (!needle || needle.length > MAX_QUERY_LENGTH) throw new CatalogError('invalid', `Name must be 1-${MAX_QUERY_LENGTH} characters.`, { field: 'name' });
-            const sql = SEARCH_SQL[kind];
-            const rows = await db.query(`SELECT ${sql.cols} FROM ${sql.from} WHERE LOWER(s.name) = ? ORDER BY s.id LIMIT ${MAX_SEARCH_RESULTS}`, [needle]);
-            return rows.map(row => searchResult(kind, row));
-        },
-
         /** AC-2/AC-3: display model of one entity with bounded relations and its completeness.
          * @param {string} kind Catalog kind.
          * @param {number} id Serving-table ID.
@@ -513,72 +340,6 @@ export function createCatalogReader({ db }) {
                 ...await completenessOf(kind, row),
                 ...await builders[kind](fields),
             };
-        },
-
-        /** One page of a filtered list, by level unless `sort` says otherwise (entries without the value last).
-         * @param {string} kind Catalog kind.
-         * @param {object} [filters] BROWSE_FILTERS keys for the kind.
-         * @param {number} [page] 1-based page; past the end shows the last page.
-         * @returns {Promise<{kind: string, filters: object, filterNames: object, page: number, pages: number, total: number,
-         *     entries: Array<{kind: string, id: number, name: string, hint: string, incomplete: boolean, value?: string}>}>} Page; `value` is the sorted number.
-         */
-        async browse(kind, filters = {}, page = 1) {
-            const normalized = normalizeBrowseFilters(kind, filters);
-            if (!Number.isSafeInteger(page) || page < 1 || page > MAX_BROWSE_PAGE) throw invalidFilter('page', `Page must be 1-${MAX_BROWSE_PAGE}.`);
-            const sql = BROWSE_SQL[kind];
-            const { where, params } = browseWhere(kind, normalized);
-            const [{ n }] = await db.query(`SELECT COUNT(*) AS n FROM ${sql.from} WHERE ${where}`, params);
-            const total = Number(n);
-            const pages = Math.max(1, Math.ceil(total / BROWSE_PAGE_SIZE));
-            const current = Math.min(page, pages);
-            const order = browseOrder(kind, normalized);
-            const sorted = BROWSE_NUMBERS[kind][normalized.sort];
-            const rows = total ? await db.query(
-                `SELECT ${sql.cols}${sorted ? `, ${sorted.sql} AS sort_value` : ''} FROM ${sql.from} WHERE ${where} ORDER BY ${order} LIMIT ${BROWSE_PAGE_SIZE} OFFSET ${(current - 1) * BROWSE_PAGE_SIZE}`, params) : [];
-            const keys = rows.map(row => servingKey(kind, row));
-            const incomplete = new Set(keys.length
-                ? (await db.query(`SELECT entity_key FROM catalog_entities WHERE entity_kind = ? AND completeness = 'incomplete' AND entity_key IN (${keys.map(() => '?').join(', ')})`, [kind, ...keys]))
-                    .map(row => String(row.entity_key))
-                : []);
-            const filterNames = {};
-            for (const [key, table] of Object.entries(sql.refs ?? {})) {
-                if (normalized[key] === undefined) continue;
-                const [ref] = await db.query(`SELECT name FROM ${table} WHERE id = ?`, [normalized[key]]);
-                filterNames[key] = text(ref?.name) ?? `#${normalized[key]}`;
-            }
-            return {
-                kind, filters: normalized, filterNames, page: current, pages, total,
-                entries: rows.map((row, i) => ({ ...searchResult(kind, row), incomplete: incomplete.has(keys[i]),
-                    ...(sorted && row.sort_value !== null ? { value: `${sorted.label} ${Number(row.sort_value).toLocaleString('en-US')}` } : {}) })),
-            };
-        },
-
-        /** Distinct stored values of a text filter containing the typed text (autocomplete).
-         * @param {string} kind Catalog kind.
-         * @param {string} key Text filter key (rarity, type, class).
-         * @param {string} typed 0-64 characters.
-         * @returns {Promise<string[]>} At most 25 values in stored spelling, alphabetical.
-         */
-        async filterValues(kind, key, typed) {
-            const [table, column] = valueColumn(kind, key);
-            if (typeof typed !== 'string' || typed.length > MAX_QUERY_LENGTH) throw invalidFilter(key, `Query must be at most ${MAX_QUERY_LENGTH} characters.`);
-            const rows = await db.query(`SELECT DISTINCT ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL AND LOWER(${column}) LIKE ? ESCAPE '!' ORDER BY ${column} LIMIT ${MAX_SEARCH_RESULTS}`,
-                [likePattern(typed.trim().toLowerCase())]);
-            return rows.map(row => String(row.value));
-        },
-
-        /** The stored spelling of a text filter value typed in any case, or null when none matches.
-         * @param {string} kind Catalog kind.
-         * @param {string} key Text filter key.
-         * @param {string} value 1-64 characters.
-         * @returns {Promise<string|null>} Stored value.
-         */
-        async resolveFilterValue(kind, key, value) {
-            const [table, column] = valueColumn(kind, key);
-            const needle = typeof value === 'string' ? value.trim().toLowerCase() : '';
-            if (!needle || needle.length > MAX_FILTER_TEXT) throw invalidFilter(key, `Filter text must be 1-${MAX_FILTER_TEXT} characters.`);
-            const [row] = await db.query(`SELECT ${column} AS value FROM ${table} WHERE LOWER(${column}) = ? ORDER BY ${column} LIMIT 1`, [needle]);
-            return row ? String(row.value) : null;
         },
     };
 }

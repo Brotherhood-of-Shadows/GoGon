@@ -46,23 +46,9 @@ mock.module(new URL('../../discord_modules/buffs.js', import.meta.url).href, {
 mock.module(new URL('../../discord_modules/gvg.js', import.meta.url).href, {
     namedExports: { handleGvgCooldownInteraction: handler('gvgcooldown') },
 });
-const { guideCommand } = await import('../../discord_modules/guide.js');
-mock.module(new URL('../../discord_modules/guide.js', import.meta.url).href, {
-    namedExports: {
-        guideCommand,
-        handleGuideAutocomplete: handler('guide:autocomplete'),
-        handleGuideCommand: handler('guide'),
-        handleGuideComponent: handler('guide:component'),
-    },
-});
 const { aboutCommand } = await import('../../discord_modules/about.js');
 mock.module(new URL('../../discord_modules/about.js', import.meta.url).href, {
     namedExports: { aboutCommand, handleAboutCommand: handler('about') },
-});
-
-const { chestsCommand } = await import('../../discord_modules/chests.js');
-mock.module(new URL('../../discord_modules/chests.js', import.meta.url).href, {
-    namedExports: { chestsCommand, handleChestsAutocomplete: handler('chests:autocomplete'), handleChestsCommand: handler('chests') },
 });
 
 const { setupDiscord } = await import('../../discordBot.mjs');
@@ -94,7 +80,7 @@ beforeEach(() => {
     lastClient = null;
 });
 
-test('AC-DISC-001: registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /guide and /about on the guild route and logs in', async () => {
+test('AC-DISC-001: registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /about and the site account commands on the guild route and logs in', async () => {
     const client = await setupDiscord(TOKEN, APP_ID, GUILD_ID);
     assert.equal(client, lastClient);
     assert.equal(rest.token, TOKEN);
@@ -103,22 +89,16 @@ test('AC-DISC-001: registers /buff, /bebuff, /checkbuffs, /gvgcooldown, /guide a
 
     const [{ route, body }] = rest.puts;
     assert.equal(route, Routes.applicationGuildCommands(APP_ID, GUILD_ID));
-    assert.deepEqual(body.map(c => c.name), ['buff', 'bebuff', 'checkbuffs', 'gvgcooldown', 'guide', 'about', 'chests', 'gogon-register', 'gogon-recovery', 'gogon-delete']);
+    assert.deepEqual(body.map(c => c.name), ['buff', 'bebuff', 'checkbuffs', 'gvgcooldown', 'about', 'gogon-register', 'gogon-recovery', 'gogon-delete']);
     const options = Object.fromEntries(body.map(c => [c.name, (c.options ?? []).map(o => [o.name, o.required])]));
     assert.deepEqual(options, {
         buff: [['target', true], ['buffs', true]],
         bebuff: [['target', true], ['buffs', true]],
         checkbuffs: [['username', true]],
         gvgcooldown: [],
-        guide: [...['item', 'creature', 'realm', 'master-realm', 'relic', 'quest', 'shop'].map(name => [name, undefined]), ['browse', undefined]],
         about: [],
-        chests: [['name', false], ['realm', false]],
         'gogon-register': [], 'gogon-recovery': [], 'gogon-delete': [],
     });
-    const guide = body.find(c => c.name === 'guide');
-    const [browse] = guide.options.filter(sub => sub.name === 'browse');
-    assert.ok(guide.options.filter(sub => sub !== browse).every(sub => sub.options.length === 1 && sub.options[0].name === 'name' && sub.options[0].required && sub.options[0].autocomplete));
-    assert.deepEqual(browse.options.map(sub => sub.name), ['item', 'creature', 'realm', 'master-realm', 'relic', 'quest', 'shop'], 'AC-DISC-008: browse group');
 });
 
 test('AC-DISC-001: the client binds one interaction listener and one error listener', async () => {
@@ -129,24 +109,21 @@ test('AC-DISC-001: the client binds one interaction listener and one error liste
 
 test('AC-DISC-001: each slash command routes to its own handler', async () => {
     await setupDiscord(TOKEN, APP_ID, GUILD_ID);
-    for (const name of ['buff', 'bebuff', 'checkbuffs', 'gvgcooldown', 'guide', 'about', 'chests']) {
+    for (const name of ['buff', 'bebuff', 'checkbuffs', 'gvgcooldown', 'about']) {
         const interaction = chatInput(name);
         await dispatch(interaction);
         assert.equal(calls.at(-1).name, name);
         assert.equal(calls.at(-1).interaction, interaction);
     }
-    assert.equal(calls.length, 7);
+    assert.equal(calls.length, 5);
 });
 
-test('AC-DISC-007: /guide autocomplete and guide: components reach the guide; other components and unknown commands reach nothing', async () => {
+test('AC-DISC-001: components, foreign modals and unknown commands reach no handler', async () => {
     await setupDiscord(TOKEN, APP_ID, GUILD_ID);
-    await dispatch({ isAutocomplete: () => true, commandName: 'guide', isChatInputCommand: () => false });
-    await dispatch({ isAutocomplete: () => true, commandName: 'chests', isChatInputCommand: () => false });
-    await dispatch({ isAutocomplete: () => true, commandName: 'buff', isChatInputCommand: () => false });
     await dispatch({ isChatInputCommand: () => false, customId: 'guide:go:0' });
-    await dispatch({ isChatInputCommand: () => false, customId: 'checkbuffs:next' });
+    await dispatch({ isChatInputCommand: () => false, isModalSubmit: () => true, customId: 'other:form' });
     await dispatch(chatInput('unknown'));
-    assert.deepEqual(calls.map(call => call.name), ['guide:autocomplete', 'chests:autocomplete', 'guide:component']);
+    assert.deepEqual(calls, []);
 });
 
 test('AC-DISC-001: a failing handler gets an ephemeral reply, or an edited reply once deferred', async () => {

@@ -30,7 +30,7 @@ export function renderAbout({ version = VERSION } = {}) {
     const embed = {
         title: 'GoGon',
         description: [
-            'A FallenSword companion bot: buffs, GvG cooldowns, game notifications and the `/guide` catalog.',
+            'A FallenSword companion bot: buffs, GvG cooldowns, game notifications and a site with the arena, chests and guide.',
             `Run by [Brotherhood of Shadows](${OPERATOR_URL}).`,
             '',
             `GoGon is free software under the [GNU Affero General Public License v3.0 or later](${DOCUMENT_URL('LICENSE')}). `

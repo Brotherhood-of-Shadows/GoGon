@@ -213,55 +213,6 @@ because access to Docker's socket is access to the whole server; the dashboard o
 - **Audit log.** The Activity tab lists logins, denials, setting changes, and account switches. It records
   labels and keys only, never secret values.
 
-### Discord `/guide`
-
-`/guide item|creature|realm|master-realm|relic|quest|shop name:` looks entries up in GoGon's own MySQL
-catalog; it never contacts guide.fallensword.com or the game. Typing in `name` autocompletes up to 25
-matches. Replies are visible only to the person who asked: menus open related entries (drops, realms,
-creatures, quests, relics, stairways, set pieces) in the same message, quests have stage buttons, and
-**Share** posts the whole card to the channel without mentions: its menus and quest stage buttons
-stay, so anyone can page through every stage or follow a link. Using them on the shared post opens a
-private card for that person; the shared post itself never changes. A quest stage is laid out as
-Requirements, Story and Reward; the parts are recovered from the stored stage text at display time,
-so no re-scan is needed. Entries the catalog marks
-incomplete carry a badge with the same reason wording as the Catalog tab. Menus keep working after a
-restart. A database outage produces an ephemeral "Guide data is unavailable right now" and one
-`[guide]` error line; slow or failed autocomplete logs a `[guide]` warning without the typed text.
-
-`/guide browse item|creature|realm|master-realm|relic|quest|shop` lists catalog entries 10 per page,
-lowest level first (relics and shops by realm) unless `sort` says otherwise. All filters are optional:
-
-| Kind | Filters | `sort` (besides `Name`) |
-| --- | --- | --- |
-| item | `rarity`, `type`, `min-level`, `max-level` | level and every stat |
-| creature | `class`, `type` (Champion, Elite, Titan...), `min-level`, `max-level` | level, XP, gold and every stat (highest value of the range) |
-| realm | `master-realm`, `min-level`, `max-level` | level |
-| master-realm | `min-level`, `max-level` | level |
-| relic | `realm` | realm and every stat |
-| quest | `realm`, `min-level`, `max-level` | level, XP reward, gold reward (summed over the stages) |
-| shop | `realm` | realm |
-
-Every kind also has `text`, which finds words anywhere in the stored page (an enhancement, a potion skill,
-a drop, a quest reward, an item a shop sells), and `order`. Stats start highest first. `min-value` and
-`max-value` limit the stat chosen in `sort`: `/guide browse creature min-level:6000 sort:XP min-value:100000`.
-
-Rarity, type and class autocomplete from the values stored in the catalog; realm filters
-autocomplete realm names. The list is private: ◀ ▶ page through it, the menu opens an entry as a new
-private card, and **Share** posts the page to the channel with working paging and menu (used there,
-they answer privately and leave the post unchanged). Incomplete entries are marked "⚠️ Incomplete";
-the card shows why. Item type and level and creature class and level come from indexed columns that
-migration 023 derives from the stored stats, so no re-scan is needed. Slow list clicks log
-`Slow page item…` / `Slow share item…` warnings like the ones below; failures log
-`Browse failed for <kind>` without the filters.
-
-A button or menu that stays on its loading dots can be traced with the `[guide]` warnings:
-`Slow stage quest: reached GoGon 2600 ms after the click, catalog read 12 ms, Discord answered in 180 ms…`
-splits the wait into Discord delivering the click (or GoGon being busy), the MySQL read, and Discord
-accepting the reply. A read still running 2 s after the click is acknowledged early ("acknowledged
-early") so the click cannot fail; `Discord rejected the … response (10062 …)` means Discord had
-already given up on it. If a click looks frozen and no warning appears, GoGon answered within 1.5 s and
-the delay was in Discord or the Discord app.
-
 ### Discord `/about`
 
 `/about` replies privately with GoGon's version and its license (GNU AGPL-3.0-or-later), with buttons

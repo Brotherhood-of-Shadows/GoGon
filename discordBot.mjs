@@ -8,15 +8,12 @@ import {
     Events 
 } from 'discord.js';
 
-// /guide reads GoGon's own catalog (specs/tasks/2026-11-discord-guide.md), never the live guide site.
-import { guideCommand, handleGuideAutocomplete, handleGuideCommand, handleGuideComponent } from './discord_modules/guide.js';
 // /about offers the AGPL Corresponding Source, the Terms of Use and the Privacy Policy.
 import { aboutCommand, handleAboutCommand } from './discord_modules/about.js';
 
 // /gogon-register, /gogon-recovery and /gogon-delete manage accounts of the GoGon site (arena/server.mjs).
 import { arenaCommands, handleArenaCommand, handleArenaModal } from './discord_modules/arena.js';
 
-import { chestsCommand, handleChestsAutocomplete, handleChestsCommand } from './discord_modules/chests.js';
 import { importChestHistory } from './app_modules/chestHistory.js';
 import { getSetting } from './config/runtime.mjs';
 import { handleGvgCooldownInteraction } from './discord_modules/gvg.js';
@@ -90,9 +87,7 @@ export async function setupDiscord(token, appId, guildId) {
                 beBuffCmd.toJSON(),
                 checkBuffsCmd.toJSON(),
                 gvgCmd.toJSON(),
-                guideCommand.toJSON(),
                 aboutCommand.toJSON(),
-                chestsCommand.toJSON(),
                 ...arenaCommands.map(command => command.toJSON()),
             ] }
         );
@@ -104,19 +99,9 @@ export async function setupDiscord(token, appId, guildId) {
 
     // --- Event Handlers ---
     client.on(Events.InteractionCreate, async (interaction) => {
-        // /guide autocomplete, menus and buttons. Other components are handled by their own collectors.
-        if (interaction.isAutocomplete?.()) {
-            if (interaction.commandName === 'guide') {
-                await handleGuideAutocomplete(interaction).catch(error => console.error('[GoGon] ❌ /guide autocomplete failed:', error?.code ?? error?.name ?? 'error'));
-            } else if (interaction.commandName === 'chests') {
-                await handleChestsAutocomplete(interaction).catch(error => console.error('[GoGon] ❌ /chests autocomplete failed:', error?.code ?? error?.name ?? 'error'));
-            }
-            return;
-        }
+        // Buttons and menus are handled by their own collectors.
         if (!interaction.isChatInputCommand()) {
-            if (typeof interaction.customId === 'string' && interaction.customId.startsWith('guide:')) {
-                await handleGuideComponent(interaction).catch(error => console.error('[GoGon] ❌ /guide component failed:', error?.code ?? error?.name ?? 'error'));
-            } else if (interaction.isModalSubmit?.() && interaction.customId.startsWith('arena:')) {
+            if (interaction.isModalSubmit?.() && interaction.customId.startsWith('arena:')) {
                 await handleArenaModal(interaction).catch(error => console.error('[GoGon] ❌ Arena modal failed:', error?.code ?? error?.name ?? 'error'));
             }
             return;
@@ -134,12 +119,8 @@ export async function setupDiscord(token, appId, guildId) {
                 await handleCheckBuffsInteraction(interaction);
             } else if (commandName === 'gvgcooldown') {
                 await handleGvgCooldownInteraction(interaction);
-            } else if (commandName === 'guide') {
-                await handleGuideCommand(interaction);
             } else if (commandName === 'about') {
                 await handleAboutCommand(interaction);
-            } else if (commandName === 'chests') {
-                await handleChestsCommand(interaction);
             } else if (commandName.startsWith('gogon-')) {
                 await handleArenaCommand(interaction);
             }
