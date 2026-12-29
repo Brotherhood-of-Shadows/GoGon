@@ -24,7 +24,7 @@ test('Distil makes only potions stronger, and composed potions can go with 209 f
 test('guild relics add their share of each stat without buffs', () => {
   const none = stats(0, 0, 0, 0, 0);
   const gear = { totals: stats(900, 1000, 0, 0, 0), bonus: none, eliteBonus: none, epic: 0, common: 0, complete: false, sets: 0, allSet: false, close: false };
-  assert.deepEqual(profileStats(gear, stats(100, 0, 0, 0, 10), { Rage: 100 }, { att: 10, hp: 10 }), stats(1120, 1000, 0, 0, 11));
+  assert.deepEqual(profileStats(gear, stats(100, 0, 0, 0, 10), { Rage: 100 }, globalThis.PvpEngine.guildBonus({ att: 10, hp: 10 })), stats(1120, 1000, 0, 0, 11));
 });
 
 test('matchGear finds the same gear as trying everything', async () => {
@@ -122,4 +122,12 @@ test('level points: at most two for every level gained, spent where they explain
   assert.deepEqual(ownStats(26, stats(1, 1, 1, 21, 40), 51), stats(1, 1, 1, 11, 25)); // half the level, half the points, the rest unspent
   assert.deepEqual(spendPoints(49, stats(0, 0, 0, 50, 60), stats(0.1, 0.3, 0.3, 0.5, 0.6)), stats(1, 1, 1, 37, 70));
   assert.deepEqual(spendPoints(6, stats(0, 0, 0, 0, 4), stats(0.1, 0.1, 0.3, 0.5, 0.6)), stats(1, 1, 1, 1, 14)); // six stay unspent
+});
+
+test('guild structures add points or 0.1% per level, on top of the relics', () => {
+  const bonus = globalThis.PvpEngine.guildBonus({ att: 10 }, { 'Battle Totem': 20, 'Sharpening Stone': 25, Armory: 3, Weaponsmith: 4, 'Health Shrine': 19 });
+  assert.deepEqual(bonus, { pct: stats(12.5, 0, 0, 0, 0), flat: stats(40, 6, 6, 12, 95) });
+  const none = stats(0, 0, 0, 0, 0);
+  const gear = { totals: stats(900, 0, 0, 0, 0), bonus: none, eliteBonus: none, epic: 0, common: 0, complete: false, sets: 0, allSet: false, close: false };
+  assert.deepEqual(profileStats(gear, stats(100, 1, 1, 1, 10), {}, bonus), stats(1165, 7, 7, 13, 105));
 });

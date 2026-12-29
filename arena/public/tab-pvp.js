@@ -38,6 +38,7 @@ function buildForm() {
   document.getElementById('pvpStats_m').innerHTML = STATS.map((s) => `<label class="field"><span>${FULL_NAMES[s]}</span>${input(`m_${s}`)}</label>`).join('');
   for (const side of ['o', 'm']) {
     document.getElementById(`pvpGuild_${side}`).innerHTML = STATS.map((s) => `<label class="field"><span>${FULL_NAMES[s]} %</span><input type="number" name="${side}_g_${s}" min="0" max="10" step="any" value="10" /></label>`).join('');
+    document.getElementById(`pvpStructures_${side}`).innerHTML = PVP.STRUCTURES.map(([name, points, percent, stats]) => `<label class="field"><span>${name}<br /><small>${stats.map((s) => FULL_NAMES[s]).join(' and ')} +${points || `${percent}%`}</small></span>${input(`${side}_b_${name}`)}</label>`).join('');
     form.elements[`${side}_preset`].innerHTML = Object.entries({ ...PVP.PRESETS, custom: 'Custom: your own mix of buffs and levels' }).map(([key, label]) => `<option value="${key}">${label}</option>`).join('');
     form.elements[`${side}_forge`].innerHTML = Array.from({ length: MAX_FORGE + 1 }, (_, level) => `<option ${level === MAX_FORGE ? 'selected' : ''}>${level}</option>`).join('');
     document.getElementById(`pvpBuffs_${side}`).innerHTML = `<input type="search" data-buff-filter placeholder="Find a buff by name" aria-label="Find a buff by name" />
@@ -71,12 +72,12 @@ function filterBuffs(input) {
 }
 
 // --- Builds as fighters ---
-/** Someone who wears gear: { levels: their buffs, naked: their stats without gear, guild: { stat: % from guild relics }, rules: { maxLevel, hellForgeLevel } }. */
+/** Someone who wears gear: { levels: their buffs, naked: their stats without gear, guild: { pct, flat } from guildBonus(), rules: { maxLevel, hellForgeLevel } }. */
 function wearer(side, rules) {
   const mine = statsOf('m');
   const typed = sum(mine) > 0 ? mine : undefined;
   // Nobody can see where an opponent put their points: like yours, until their stats tell more
-  return { levels: levelsOf(side), naked: side === 'm' && typed ? mine : PVP.ownStats(rules.maxLevel, typed, numberOf('m_level', 10000)), guild: byStat((s) => numberOf(`${side}_g_${s}`, 10)), rules };
+  return { levels: levelsOf(side), naked: side === 'm' && typed ? mine : PVP.ownStats(rules.maxLevel, typed, numberOf('m_level', 10000)), guild: PVP.guildBonus(byStat((s) => numberOf(`${side}_g_${s}`, 10)), Object.fromEntries(PVP.STRUCTURES.map(([name]) => [name, numberOf(`${side}_b_${name}`, 1000)]))), rules };
 }
 
 /** Every worthwhile build of a wearer as a PvP fighter. */
@@ -197,7 +198,10 @@ async function findGearFromRed(red, them, job, ms = SEARCH_MS) {
     const guess = byFit().find((gear) => !tried.has(gear));
     if (!guess || byFit()[0].off < 0.001) break;
     tried.add(guess);
-    const target = byStat((s) => (guess.red[s] > 0 ? (red[s] * (guess.setup.totals[s] + guess.naked[s])) / guess.red[s] : 0) - guess.naked[s]);
+    const target = byStat((s) => {
+      const added = guess.red[s] - them.guild.flat[s]; // the points from guild structures are the same on any gear
+      return (added > 0 ? (Math.max(0, red[s] - them.guild.flat[s]) * (guess.setup.totals[s] + guess.naked[s])) / added : 0) - guess.naked[s];
+    });
     (await gearNear(target, them, job, { count: 25, ms: 500, near: true })).forEach(add);
     await job.breathe();
   }
@@ -311,7 +315,7 @@ function opponentHtml({ hardest, cloaked, gear, red }) {
   const cards = `<div class="pvp-cards">${gear.map((g, i) => cardHtml(g, i === 0 ? 'Closest' : `Also possible #${i + 1}`, `<p>Fits <strong>${(Math.max(0, 1 - g.off) * 100).toFixed(1)}%</strong></p>`)).join('')}</div>`;
   const fits = first.off <= GOOD_MATCH;
   if (cloaked) return `<h3>What they could be wearing (a guess)</h3>
-    <p class="muted">Their stats are hidden, so this is gear on which their buffs would add the red numbers you typed. Other gear can fit just as well.${fits ? '' : ` <strong>These buffs would add ${sum(first.red) > sum(red) ? 'more' : 'less'} than you typed, so do not trust this result yet. Check that every buff on their profile is typed with its level, then try other guild relic bonuses.</strong>`}</p>${cards}`;
+    <p class="muted">Their stats are hidden, so this is gear on which their buffs would add the red numbers you typed. Other gear can fit just as well.${fits ? '' : ` <strong>These buffs would add ${sum(first.red) > sum(red) ? 'more' : 'less'} than you typed, so do not trust this result yet. Check that every buff on their profile is typed with its level, and that their guild's relics and structures are right.</strong>`}</p>${cards}`;
   return `<h3>${fits ? 'What they probably wear' : 'What they wear is not clear'}</h3>
     <p class="muted">${fits ? 'The gear whose stats, without the red numbers, come closest to their profile. Other gear can fit just as well, because nobody can see where they put their level points.' : 'No gear fits these stats well. Their level, Hell Forge or red numbers may differ, or their items are not fully crafted. These come closest.'}
       The red numbers here are what the buffs you typed would give; compare them with their profile.</p>

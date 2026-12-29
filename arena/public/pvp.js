@@ -59,6 +59,15 @@
     return Math.min(level, MAX_LEVEL[name] ?? Infinity);
   }
 
+  // Guild structures: [name, points per level, % per level, stats]
+  const STRUCTURES = [['Battle Totem', 2, 0, ['att']], ['Armory', 2, 0, ['def', 'arm']], ['Weaponsmith', 3, 0, ['dam']], ['Health Shrine', 5, 0, ['hp']],
+    ['Sharpening Stone', 0, 0.1, ['att']], ['Guard Tower', 0, 0.1, ['def']], ['Artificer', 0, 0.1, ['arm']], ['War Shrine', 0, 0.1, ['dam']], ['Healing Tent', 0, 0.1, ['hp']]];
+  /** What a guild adds to each stat: { pct, flat }. relics: { stat: % }, structures: { name: level }. */
+  function guildBonus(relics, structures = {}) {
+    const of = (s, column) => STRUCTURES.reduce((sum, row) => sum + (row[3].includes(s) ? row[column] * (structures[row[0]] ?? 0) : 0), 0);
+    return { pct: Object.fromEntries(STATS.map((s) => [s, (relics[s] ?? 0) + of(s, 2)])), flat: Object.fromEntries(STATS.map((s) => [s, of(s, 1)])) };
+  }
+
   const START = { att: 1, def: 1, arm: 1, dam: 1, hp: 10 }; // a new character
   /** The most points a player of this level can have put into their own stats: two for every level gained. Some keep points unspent. */
   const levelPoints = (level) => 2 * Math.max(0, level - 1);
@@ -93,12 +102,12 @@
       : forged[s] + share(forged[s] - item[s], 0.5 * levelOf(levels, 'Epic Forge')) + share(item.craft?.[s] ?? 0, 0.5 * levelOf(levels, 'Epic Craft')) + share(forged[s], pct)]));
   }
 
-  /** The stats a profile shows. gear: { totals, bonus, eliteBonus, sets, allSet, complete, close, epic, common }, where totals hold bonus (all set bonuses) and that holds eliteBonus (of Super Elite sets); naked: the player's stats without gear or buffs; guild: { stat: % from guild relics }. */
-  function profileStats(gear, naked, levels, guild = {}) {
+  /** The stats a profile shows. gear: { totals, bonus, eliteBonus, sets, allSet, complete, close, epic, common }, where totals hold bonus (all set bonuses) and that holds eliteBonus (of Super Elite sets); naked: the player's stats without gear or buffs; guild: from guildBonus(). shortcut: its percentages count gear and own points, not each other; correct it if a profile disagrees. */
+  function profileStats(gear, naked, levels, guild = guildBonus({})) {
     const of = (name) => levelOf(levels, name);
     const base = (s) => naked[s] + share(naked[s], BASE.reduce((sum, [name, per, stats]) => sum + (stats.includes(s) ? per * of(name) : 0), 0));
     const bonus = (s) => share(Math.max(0, gear.bonus[s]), 0.05 * of('Attune')) + share(Math.max(0, gear.eliteBonus[s]), 0.1 * of('All For One'));
-    const out = Object.fromEntries(STATS.map((s) => [s, Math.max(0, gear.totals[s] + bonus(s) + base(s) + share(Math.max(0, gear.totals[s] + naked[s]), guild[s] ?? 0))]));
+    const out = Object.fromEntries(STATS.map((s) => [s, Math.max(0, gear.totals[s] + bonus(s) + base(s) + share(Math.max(0, gear.totals[s] + naked[s]), guild.pct[s]) + guild.flat[s])]));
     out.def += share(Math.max(0, gear.totals.att - gear.bonus.att), 0.05 * of('Defensive Aura'));
     out.arm += share(Math.max(0, gear.totals.dam - gear.bonus.dam), 0.05 * of('Layered Armor'));
     for (const when of ['sets', 'allSet', 'complete', 'close', 'epic', 'common']) {
@@ -427,5 +436,5 @@
     return best;
   }
 
-  root.PvpEngine = { RATES, matchGear, BUFFS, ATTACK_ONLY, DEFEND_ONLY, ENHANCEMENTS, PRESETS, presetLevel, ownStats, spendPoints, pieceStats, profileStats, createFighter, deflected, odds, best, hardestToBeat };
+  root.PvpEngine = { RATES, matchGear, BUFFS, ATTACK_ONLY, DEFEND_ONLY, ENHANCEMENTS, PRESETS, presetLevel, STRUCTURES, guildBonus, ownStats, spendPoints, pieceStats, profileStats, createFighter, deflected, odds, best, hardestToBeat };
 })(typeof window === 'undefined' ? globalThis : window);
