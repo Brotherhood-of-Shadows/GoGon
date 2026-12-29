@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Beat a Player: a cloaked player's red numbers are enough for a guess at their gear and stats, and an opponent's stat buffs can be set one by one.
 - Arena: every tab now has its own max level, Hell Forge and other settings; before, the Setup Optimizer's applied everywhere. The page code is split into one file per tab, and Build My Own survives a refresh.
 - Arena page: a third part, **PvP**, holds Beat a Player, Build My Own and its own saved setups. My +1 Item List is gone. The site and the dashboard have an icon.
 - Beat a Player: works out what an opponent wears from their profile, red numbers included, and shows gear as the game does, with pictures. New: buff pictures, guild relic bonuses per stat, Distil, "Composed potions, the rest 209", and enhancements that start at 100.

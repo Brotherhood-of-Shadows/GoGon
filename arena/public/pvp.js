@@ -332,6 +332,13 @@
       }
       return off;
     }
+    /** How near the edge of what the `free` slots can reach the rest is: 0 in the middle, 1 at the edge. */
+    function strain(left, added, free) {
+      const { low, high } = reach[free];
+      let most = 0;
+      for (let k = 0; k < 16; k++) most = Math.max(most, Math.abs(2 * (left[k] - added[k]) - low[k] - high[k]) / (high[k] - low[k] + 1));
+      return most;
+    }
     const minus = (left, added) => left.map((value, k) => value - added[k]);
 
     /** Fills the slots left for single items. */
@@ -361,23 +368,36 @@
       yield;
       if (free === 0) { fill(left, open, refs); return; }
       const slot = slotOf(free);
-      for (const p of covering[slot]) {
-        if ((p.mask & free) === p.mask && least(left, p.sums, (free | open) ^ p.mask) < limit) yield* cover(minus(left, p.sums), free ^ p.mask, open, [...refs, p.ref]);
-      }
+      const next = covering[slot].filter((p) => (p.mask & free) === p.mask && least(left, p.sums, (free | open) ^ p.mask) < limit);
+      // Without a limit the first answers matter most, so what leaves the easiest rest goes first
+      if (limit === Infinity) { const rest = new Map(next.map((p) => [p, strain(left, p.sums, (free | open) ^ p.mask)])); next.sort((a, b) => rest.get(a) - rest.get(b)); }
+      for (const p of next) if (least(left, p.sums, (free | open) ^ p.mask) < limit) yield* cover(minus(left, p.sums), free ^ p.mask, open, [...refs, p.ref]);
       if ((open & (open - 1)) === 0) yield* cover(left, free ^ (1 << slot), open | (1 << slot), refs);
     }
 
     // Gear that fits well is found fast, because little else has to be tried; the limit widens only when too little fits
     const wanted = sums(target);
     const all = Math.max(1, STATS.reduce((sum, s) => sum + Math.abs(target[s]), 0));
-    const end = Date.now() + ms;
+    let end = Date.now() + ms;
     for (const part of [0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.3, Infinity]) {
       const before = best;
       best = [];
       limit = all * part;
       for (const _ of cover(wanted, 511, 0, [])) {
         await job.breathe();
-        if (Date.now() > end) return best.length > 0 ? best : before;
+        if (Date.now() <= end) continue;
+        if (best.length > 0 || before.length > 0 || part === Infinity) return best.length > 0 ? best : before;
+        break; // nothing fits well: some of the time again for the best there is
+      }
+      if (Date.now() > end) {
+        end = Date.now() + ms / 2;
+        best = [];
+        limit = Infinity;
+        for (const _ of cover(wanted, 511, 0, [])) {
+          await job.breathe();
+          if (Date.now() > end) break;
+        }
+        return best;
       }
       if (best.length >= Math.min(count, 3)) break;
     }
