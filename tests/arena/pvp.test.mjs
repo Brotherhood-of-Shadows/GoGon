@@ -114,3 +114,12 @@ test('hardest to beat: the defender whose best counter wins least', async () => 
   const { defender, win } = await hardestToBeat(attackers, [side(stats(5000, 100, 100, 5000, 100)), wall], { progress() {}, async breathe() {} });
   assert.deepEqual([defender, win], [wall, 0]);
 });
+
+test('level points: at most two for every level gained, spent where they explain the most', () => {
+  const { ownStats, spendPoints } = globalThis.PvpEngine;
+  assert.deepEqual(ownStats(1), stats(1, 1, 1, 1, 10));
+  assert.deepEqual(ownStats(51), stats(21, 21, 21, 21, 30));
+  assert.deepEqual(ownStats(26, stats(1, 1, 1, 21, 40), 51), stats(1, 1, 1, 11, 25)); // half the level, half the points, the rest unspent
+  assert.deepEqual(spendPoints(49, stats(0, 0, 0, 50, 60), stats(0.1, 0.3, 0.3, 0.5, 0.6)), stats(1, 1, 1, 37, 70));
+  assert.deepEqual(spendPoints(6, stats(0, 0, 0, 0, 4), stats(0.1, 0.1, 0.3, 0.5, 0.6)), stats(1, 1, 1, 1, 14)); // six stay unspent
+});

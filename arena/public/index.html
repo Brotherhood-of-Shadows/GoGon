@@ -207,26 +207,26 @@
           <div class="pvp-sides">
             <fieldset>
               <legend>Opponent</legend>
-              <p class="muted">Copy the numbers from their profile, the red ones too: they show what buffs add, and without them we can work out what the player wears. Cloaked player? Type only the red numbers, and set their buffs as well as you can. Nothing to see at all? Use "Find the hardest set to beat".</p>
+              <p class="muted">Copy the numbers from their profile, the red ones too: they show what buffs add, and without them we can work out what the player wears. Cloaked player? Type only the red numbers. Then type the level of each buff their profile shows; buffs are never hidden.</p>
               <div id="pvpStats_o"></div>
               <div class="stat-grid">
-                <label class="field"><span>Their max equip level</span><input type="number" name="o_level" min="1" max="10000" placeholder="same as yours" /></label>
+                <label class="field"><span>Their level</span><input type="number" name="o_level" min="1" max="10000" placeholder="same as yours" /></label>
                 <label class="field"><span>Hell Forge</span><select name="o_forge"></select></label>
               </div>
               <h4>Guild relic bonuses (0–10%)</h4>
               <div id="pvpGuild_o" class="stat-grid"></div>
               <label class="field"><span>Their buffs</span><select name="o_preset"></select></label>
               <label class="check-line"><input type="checkbox" name="o_distil" /> Distil: potions 15% stronger</label>
-              <details><summary>Change their buffs and enhancements</summary><div id="pvpBuffs_o"></div><h4>Enhancements</h4>
+              <details open><summary>Their buffs, as their profile shows them, and enhancements</summary><div id="pvpBuffs_o"></div><h4>Enhancements</h4>
                 <label class="check-line"><input type="checkbox" name="o_found" checked /> Use those of the gear we find, when it fits well</label>
                 <div id="pvpEnh" class="stat-grid"></div></details>
             </fieldset>
             <fieldset>
               <legend>You</legend>
-              <p class="muted">Your stats with no gear and no buffs on, from your profile. We assume the opponent has the same. Leave them empty if you don't know them; the results will be a little less exact.</p>
+              <p class="muted">Your stats with no gear and no buffs: the "Current (Base)" numbers where you spend level points. If you leave them empty, we split your two points per level evenly. We work out the opponent's points, up to two per level.</p>
               <div id="pvpStats_m" class="stat-grid"></div>
               <div class="stat-grid">
-                <label class="field"><span>Your max equip level</span><input type="number" name="m_level" min="1" max="10000" placeholder="e.g. 500" /></label>
+                <label class="field"><span>Your level</span><input type="number" name="m_level" min="1" max="10000" placeholder="e.g. 500" /></label>
                 <label class="field"><span>Hell Forge</span><select name="m_forge"></select></label>
               </div>
               <h4>Guild relic bonuses (0–10%)</h4>

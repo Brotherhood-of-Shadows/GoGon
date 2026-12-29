@@ -59,6 +59,29 @@
     return Math.min(level, MAX_LEVEL[name] ?? Infinity);
   }
 
+  const START = { att: 1, def: 1, arm: 1, dam: 1, hp: 10 }; // a new character
+  /** The most points a player of this level can have put into their own stats: two for every level gained. Some keep points unspent. */
+  const levelPoints = (level) => 2 * Math.max(0, level - 1);
+  /** A guess at a player's stats without gear: points spent as in `like`, someone's stats without gear at `likeLevel`, or without it all spent evenly. */
+  function ownStats(level, like, likeLevel) {
+    const spent = (s) => (like ? (Math.max(0, like[s] - START[s]) * levelPoints(level)) / Math.max(1, levelPoints(likeLevel)) : levelPoints(level) / STATS.length);
+    return Object.fromEntries(STATS.map((s) => [s, START[s] + Math.round(spent(s))]));
+  }
+  /**
+   * The same, with points only where they explain something: `wanted` is how many each stat could use, and `worth` how much of a
+   * difference one makes there. What is left stays unspent.
+   */
+  function spendPoints(level, wanted, worth) {
+    let left = levelPoints(level);
+    const own = { ...START };
+    for (const s of [...STATS].sort((a, b) => worth[b] - worth[a])) {
+      const points = Math.min(left, Math.max(0, Math.round(wanted[s])));
+      own[s] += points;
+      left -= points;
+    }
+    return own;
+  }
+
   const levelOf = (levels, name) => Math.min(levels[name] ?? 0, MAX_LEVEL[name] ?? Infinity);
   // The first rounding drops float noise: 1000 x 10% must not become 101
   const share = (value, pct) => Math.ceil(Number(((value * pct) / 100).toFixed(6)));
@@ -404,5 +427,5 @@
     return best;
   }
 
-  root.PvpEngine = { RATES, matchGear, BUFFS, ATTACK_ONLY, DEFEND_ONLY, ENHANCEMENTS, PRESETS, presetLevel, pieceStats, profileStats, createFighter, deflected, odds, best, hardestToBeat };
+  root.PvpEngine = { RATES, matchGear, BUFFS, ATTACK_ONLY, DEFEND_ONLY, ENHANCEMENTS, PRESETS, presetLevel, ownStats, spendPoints, pieceStats, profileStats, createFighter, deflected, odds, best, hardestToBeat };
 })(typeof window === 'undefined' ? globalThis : window);

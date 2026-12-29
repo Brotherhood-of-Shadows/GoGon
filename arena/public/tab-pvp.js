@@ -26,8 +26,7 @@ let shownSetups = []; // what "Open in builder" opens
 const numberOf = (name, max) => clampNumber(form.elements[name].value, 0, max, 0);
 const statsOf = (prefix) => byStat((s) => numberOf(`${prefix}_${s}`, 1e7));
 const levelsOf = (side) => Object.fromEntries(buffsOf(side).map((name) => [name, numberOf(`${side}:${name}`, 5000)]));
-const presetOf = (side, name, preset = form.elements[`${side}_preset`].value) => PVP.presetLevel(preset, name, dataset.potions, form.elements[`${side}_distil`].checked);
-const gearLevels = (side, preset) => Object.fromEntries(PVP.BUFFS.gear.map((name) => [name, presetOf(side, name, preset)]));
+const presetOf = (side, name) => PVP.presetLevel(form.elements[`${side}_preset`].value, name, dataset.potions, form.elements[`${side}_distil`].checked);
 
 function buildForm() {
   const input = (name, value = '') => `<input type="number" name="${escapeHtml(name)}" min="0" value="${value}" />`;
@@ -39,27 +38,45 @@ function buildForm() {
   document.getElementById('pvpStats_m').innerHTML = STATS.map((s) => `<label class="field"><span>${FULL_NAMES[s]}</span>${input(`m_${s}`)}</label>`).join('');
   for (const side of ['o', 'm']) {
     document.getElementById(`pvpGuild_${side}`).innerHTML = STATS.map((s) => `<label class="field"><span>${FULL_NAMES[s]} %</span><input type="number" name="${side}_g_${s}" min="0" max="10" step="any" value="10" /></label>`).join('');
-    form.elements[`${side}_preset`].innerHTML = Object.entries(PVP.PRESETS).map(([key, label]) => `<option value="${key}">${label}</option>`).join('');
+    form.elements[`${side}_preset`].innerHTML = Object.entries({ ...PVP.PRESETS, custom: 'Custom: your own mix of buffs and levels' }).map(([key, label]) => `<option value="${key}">${label}</option>`).join('');
     form.elements[`${side}_forge`].innerHTML = Array.from({ length: MAX_FORGE + 1 }, (_, level) => `<option ${level === MAX_FORGE ? 'selected' : ''}>${level}</option>`).join('');
-    document.getElementById(`pvpBuffs_${side}`).innerHTML = groupsOf.map((group) => `<h4>${groups[group]}</h4>
-      <div class="buff-grid">${groupBuffs(side, group).map((name) => `<label class="buff" title="${escapeHtml(name)}">${icon(name)}<span>${escapeHtml(name)}</span>${input(`${side}:${name}`)}</label>`).join('')}</div>`).join('');
+    document.getElementById(`pvpBuffs_${side}`).innerHTML = `<input type="search" data-buff-filter placeholder="Find a buff by name" aria-label="Find a buff by name" />
+      <p class="muted" role="status"></p>${groupsOf.map((group) => `<section><h4>${groups[group]}</h4>
+      <div class="buff-grid">${groupBuffs(side, group).map((name) => `<label class="buff" title="${escapeHtml(name)}">${icon(name)}<span>${escapeHtml(name)}</span>${input(`${side}:${name}`)}</label>`).join('')}</div></section>`).join('')}`;
   }
   document.getElementById('pvpEnh').innerHTML = PVP.ENHANCEMENTS.map((name, i) => `<label class="field"><span>${name}<br /><small>${i === 6 ? '+10% attack and damage' : `works ${Math.round(PVP.RATES[i] * 100)}%`} at 100</small></span>${input(`e_${i}`, 100)}</label>`).join('');
 
   const stored = settings.load(PVP_KEY);
   for (const field of form.elements) if (field.type === 'checkbox' && Object.keys(stored).length > 0) field.checked = stored[field.name] === 'on';
-  for (const side of ['o', 'm']) { form.elements[`${side}_preset`].value = stored[`${side}_preset`] ?? 'regular'; fillPreset(side); }
+  for (const side of ['o', 'm']) { form.elements[`${side}_preset`].value = stored[`${side}_preset`] ?? (side === 'o' ? 'none' : 'regular'); fillPreset(side); }
   for (const [name, value] of Object.entries(stored)) if (form.elements[name] && form.elements[name].type !== 'checkbox') form.elements[name].value = value;
 }
 
 function fillPreset(side) {
+  if (form.elements[`${side}_preset`].value === 'custom') return; // keeps what is typed
   for (const name of buffsOf(side)) form.elements[`${side}:${name}`].value = presetOf(side, name);
+}
+
+function filterBuffs(input) {
+  const wanted = input.value.trim().toLowerCase();
+  let shownBuffs = 0;
+  for (const section of input.parentElement.querySelectorAll('section')) {
+    const buffs = [...section.querySelectorAll('.buff')];
+    for (const buff of buffs) buff.hidden = !buff.title.toLowerCase().includes(wanted);
+    const left = buffs.filter((buff) => !buff.hidden).length;
+    section.hidden = left === 0;
+    shownBuffs += left;
+  }
+  input.nextElementSibling.textContent = shownBuffs > 0 ? '' : 'Not in the list. We leave out buffs that do not count in these fights.';
 }
 
 // --- Builds as fighters ---
 /** Someone who wears gear: { levels: their buffs, naked: their stats without gear, guild: { stat: % from guild relics }, rules: { maxLevel, hellForgeLevel } }. */
 function wearer(side, rules) {
-  return { levels: levelsOf(side), naked: statsOf('m'), guild: byStat((s) => numberOf(`${side}_g_${s}`, 10)), rules };
+  const mine = statsOf('m');
+  const typed = sum(mine) > 0 ? mine : undefined;
+  // Nobody can see where an opponent put their points: like yours, until their stats tell more
+  return { levels: levelsOf(side), naked: side === 'm' && typed ? mine : PVP.ownStats(rules.maxLevel, typed, numberOf('m_level', 10000)), guild: byStat((s) => numberOf(`${side}_g_${s}`, 10)), rules };
 }
 
 /** Every worthwhile build of a wearer as a PvP fighter. */
@@ -100,20 +117,62 @@ function builderFighter(me) {
 /** A candidate's setup, ready to show, and the red numbers it gives: { ...candidate, setup, red }. */
 function shown(candidate, { naked }) {
   const setup = candidate.setup ?? normalizeSetup({ ...setupData(toResult(candidate.build, candidate.rules)), name: 'PvP' });
-  return { ...candidate, setup, red: byStat((s) => candidate.profile[s] - setup.totals[s] - naked[s]) };
+  return { ...candidate, setup, naked, red: byStat((s) => candidate.profile[s] - setup.totals[s] - naked[s]) };
 }
 
 // --- What the opponent wears ---
 const distance = (a, b) => STATS.reduce((total, s) => total + Math.abs(a[s] - b[s]), 0);
 
+const gearKey = (build) => build.refs.map((ref) => ref.set?.name ?? ref.item.id).sort().join();
+const SEARCH_MS = 6000;
+
+/** The gear with the opponent's level points where they explain the red numbers best, or `plain` when their stats without those are known. */
+function withPoints(gear, red, them, plain = null) {
+  const level = them.rules.maxLevel;
+  const redOf = (naked) => shown(fighterOf(gear.build, { ...them, naked }), { naked }).red;
+  const [low, high] = [PVP.ownStats(1), byStat((s) => PVP.ownStats(1)[s] + 1000)];
+  const [none, some] = [redOf(low), redOf(high)];
+  const worth = byStat((s) => (some[s] - none[s]) / 1000); // what one point adds to the red number
+  const wanted = byStat((s) => (plain ? plain[s] - gear.setup.totals[s] - low[s] : worth[s] > 0 ? (red[s] - none[s]) / worth[s] : 0));
+  const naked = PVP.spendPoints(level, wanted, worth);
+  return shown(fighterOf(gear.build, { ...them, naked }), { naked });
+}
+
 /** The gear that comes closest to a profile: up to three of { ...shown(), off }, where off is the share of the stats that does not fit. */
 async function findGear(profile, red, them, job) {
   job.progress('Working out what they wear');
-  // Without the red numbers and the points a player has of their own, only sets and items are left
-  const target = byStat((s) => profile[s] - red[s] - them.naked[s]);
-  const all = Math.max(1, sum(target));
+  // Without the red numbers, only gear and the points a player has of their own are left
+  const plain = byStat((s) => profile[s] - red[s]);
+  const all = Math.max(1, sum(plain));
+  const found = new Map(); // gear -> { ...shown(), off }
   // The red numbers depend on buffs we can only guess, so they just decide between gear that fits about as well
-  return (await gearNear(target, them, job)).sort((a, b) => (a.off + distance(a.red, red) / all / 10) - (b.off + distance(b.red, red) / all / 10)).slice(0, 3);
+  const score = (gear) => gear.off + distance(gear.red, red) / all / 10;
+  const byFit = () => [...found.values()].sort((a, b) => score(a) - score(b));
+  const tried = new Set();
+  const search = async (naked, options) => {
+    const key = STATS.map((s) => naked[s]).join();
+    if (tried.has(key)) return;
+    tried.add(key);
+    for (const near of await gearNear(byStat((s) => plain[s] - naked[s]), them, job, options)) {
+      if (found.has(gearKey(near.build))) continue;
+      const gear = withPoints(near, red, them, plain);
+      found.set(gearKey(gear.build), { ...gear, off: distance(byStat((s) => gear.setup.totals[s] + gear.naked[s]), plain) / all });
+    }
+  };
+  // Where the points went is unknown: try them split like yours, evenly, all in one stat, and unspent, then as the best gear so far suggests
+  const level = them.rules.maxLevel;
+  const guesses = [them.naked, PVP.ownStats(level), PVP.ownStats(1), ...STATS.map((stat) => PVP.spendPoints(level, byStat((s) => (s === stat ? Infinity : 0)), byStat(() => 0)))];
+  for (const naked of guesses) await search(naked, { ms: SEARCH_MS / 12, near: true });
+  const used = new Set();
+  for (const end = Date.now() + SEARCH_MS / 2; Date.now() < end;) {
+    const guess = byFit().find((gear) => !used.has(gear));
+    if (!guess || score(byFit()[0]) < 0.001) break;
+    used.add(guess);
+    await search(guess.naked, { count: 25, ms: SEARCH_MS / 12, near: true });
+    await job.breathe();
+  }
+  if (!(byFit()[0]?.off <= GOOD_MATCH)) { tried.clear(); await search(byFit()[0]?.naked ?? them.naked, { ms: SEARCH_MS }); }
+  return byFit().slice(0, 3);
 }
 
 /**
@@ -122,12 +181,15 @@ async function findGear(profile, red, them, job) {
  * numbers with the same buffs, looks for gear with those stats, and goes on from the best of all it has seen.
  * shortcut: it stops after `ms` and tries only gear near the player's level, so the best fit can be missed.
  */
-async function findGearFromRed(red, them, job, ms = 6000) {
-  const keyOf = (build) => build.refs.map((ref) => ref.set?.name ?? ref.item.id).sort().join();
+async function findGearFromRed(red, them, job, ms = SEARCH_MS) {
   const builds = await candidatesOf(them, job);
   job.progress('Working out what they wear');
   const found = new Map(); // gear -> { ...shown(), off }
-  const add = (gear) => { if (!found.has(keyOf(gear.build))) found.set(keyOf(gear.build), { ...gear, off: distance(gear.red, red) / sum(red) }); };
+  const add = (plain) => {
+    if (found.has(gearKey(plain.build))) return;
+    const gear = withPoints(plain, red, them);
+    found.set(gearKey(gear.build), { ...gear, off: distance(gear.red, red) / sum(red) });
+  };
   builds.filter((_, i) => i % Math.ceil(builds.length / 200) === 0).forEach((candidate) => add(shown(candidate, them)));
   const tried = new Set();
   const byFit = () => [...found.values()].sort((a, b) => a.off - b.off);
@@ -135,7 +197,7 @@ async function findGearFromRed(red, them, job, ms = 6000) {
     const guess = byFit().find((gear) => !tried.has(gear));
     if (!guess || byFit()[0].off < 0.001) break;
     tried.add(guess);
-    const target = byStat((s) => (guess.red[s] > 0 ? (red[s] * (guess.setup.totals[s] + them.naked[s])) / guess.red[s] : 0) - them.naked[s]);
+    const target = byStat((s) => (guess.red[s] > 0 ? (red[s] * (guess.setup.totals[s] + guess.naked[s])) / guess.red[s] : 0) - guess.naked[s]);
     (await gearNear(target, them, job, { count: 25, ms: 500, near: true })).forEach(add);
     await job.breathe();
   }
@@ -151,22 +213,12 @@ async function gearNear(target, them, job, { count, ms, near = false } = {}) {
   ];
   const all = Math.max(1, sum(target));
   // Players wear gear near their level. Among all levels many combinations have nearly the same stats, so those come second
-  let found = await PVP.matchGear(piecesFrom(maxLevel * 0.8), target, job, count, ms);
+  let found = await PVP.matchGear(piecesFrom(Math.min(maxLevel * 0.8, maxLevel - 100)), target, job, count, ms);
   if (!near && !(found[0]?.off / all <= GOOD_MATCH)) {
     const wider = await PVP.matchGear(piecesFrom(0), target, job, count, ms);
     if (wider[0] && !(found[0]?.off <= wider[0].off)) found = wider;
   }
   return found.map(({ refs, off }) => ({ ...shown(fighterOf(withBuffs(refs, them.levels, () => hellForgeLevel), them), them), off: off / all }));
-}
-
-/** The preset whose buffs explain the red numbers best on this gear. */
-function closestPreset(gear, red, them) {
-  const apart = (preset) => {
-    const levels = { ...them.levels, ...gearLevels('o', preset) };
-    const other = shown(fighterOf(withBuffs(gear.build.refs, levels, () => them.rules.hellForgeLevel), { ...them, levels }), them);
-    return distance(other.red, red);
-  };
-  return Object.keys(PVP.PRESETS).map((preset) => [apart(preset), preset]).sort(([a], [b]) => a - b)[0][1];
 }
 
 // --- Running ---
@@ -186,7 +238,7 @@ async function run(hardest) {
   output.replaceChildren();
   try {
     const myLevel = clampNumber(form.elements.m_level.value, 1, 10000, null);
-    if (myLevel === null) { status.textContent = 'Enter your max equip level first.'; return; }
+    if (myLevel === null) { status.textContent = 'Enter your level first.'; return; }
     const me = wearer('m', { maxLevel: myLevel, hellForgeLevel: Number(form.elements.m_forge.value) });
     const them = wearer('o', { maxLevel: clampNumber(form.elements.o_level.value, 1, 10000, myLevel), hellForgeLevel: Number(form.elements.o_forge.value) });
     const [profile, red] = [statsOf('o'), statsOf('r')];
@@ -205,7 +257,7 @@ async function run(hardest) {
     } else {
       gear = await (cloaked ? findGearFromRed(red, them, job) : findGear(profile, red, them, job));
       if (cloaked && gear.length === 0) throw new Error('nothing they could wear explains these red numbers');
-      const stats = cloaked ? byStat((s) => gear[0].setup.totals[s] + them.naked[s] + red[s]) : profile;
+      const stats = cloaked ? byStat((s) => gear[0].setup.totals[s] + gear[0].naked[s] + red[s]) : profile;
       const trusted = form.elements.o_found.checked && gear[0]?.off <= GOOD_MATCH;
       target = PVP.createFighter(stats, trusted ? gear[0].enh : PVP.ENHANCEMENTS.map((_, i) => numberOf(`e_${i}`, 1000)), levelsOf('o'));
     }
@@ -213,7 +265,7 @@ async function run(hardest) {
     const best = await PVP.best(attackers, ({ fighter }, trials) => { const { win, none } = PVP.odds(fighter, target, trials); return win + none / 1000; }, job);
     const result = (candidate) => ({ ...shown(candidate, me), ...PVP.odds(candidate.fighter, target, 4000) });
     const own = builderFighter(me);
-    render({ hardest, cloaked, gear, red, them, results: best.map(result).sort((a, b) => b.win - a.win), own: own && result(own), deflected: PVP.deflected(best[0].fighter, target) });
+    render({ hardest, cloaked, gear, red, results: best.map(result).sort((a, b) => b.win - a.win), own: own && result(own), deflected: PVP.deflected(best[0].fighter, target) });
     status.textContent = '';
   } catch (error) {
     if (error === CANCELLED) return;
@@ -240,40 +292,39 @@ function gearHtml(setup) {
   }).join('')}</div>`;
 }
 
-function cardHtml({ setup, profile, red, enh, win, none }, title, note = '') {
+function cardHtml({ setup, profile, red, naked, enh, win, none }, title, note = '') {
   const names = [...setup.sets, ...Object.values(setup.customItemsBySlot)].map((it) => `<li>${nameHtml(itemsById.get(it.id) ?? it)} <span class="muted">${it.level}</span></li>`).join('');
   const works = PVP.ENHANCEMENTS.map((name, i) => (enh[i] > 0 ? `${name} ${enh[i]}` : '')).filter(Boolean).join(', ');
   return `<article class="setup-card pvp-card">
     <h4>${title}</h4>${win === undefined ? '' : `<p><strong class="pvp-win">${pct(win)}</strong> wins <span class="muted">${pct(none)} unresolved</span></p>`}${note}
     <div class="pvp-worn">${gearHtml(setup)}<ul>${names}</ul></div>
     <dl class="profile">${STATS.map((s) => `<div><dt>${FULL_NAMES[s]}</dt><dd>${formatNumber(profile[s])} <span class="red-stat">(+${formatNumber(red[s])})</span></dd></div>`).join('')}</dl>
+    ${win === undefined ? `<p class="muted">Their own points, with no gear: ${STATS.map((s) => `${FULL_NAMES[s]} ${formatNumber(naked[s])}`).join(', ')}</p>` : ''}
     ${works ? `<p class="muted">Enhancements: ${works}</p>` : ''}
     <button type="button" class="btn btn-secondary btn-sm" data-pvp-open="${shownSetups.push(setup) - 1}">Open in builder</button></article>`;
 }
 
-function opponentHtml({ hardest, cloaked, gear, red, them }) {
+function opponentHtml({ hardest, cloaked, gear, red }) {
   if (gear.length === 0) return '<p>No sets or items at their level come near these stats. Check their level.</p>';
   if (hardest) return `<div class="pvp-cards">${cardHtml(gear[0], 'The hardest set found')}</div>`;
   const [first] = gear;
   const cards = `<div class="pvp-cards">${gear.map((g, i) => cardHtml(g, i === 0 ? 'Closest' : `Also possible #${i + 1}`, `<p>Fits <strong>${(Math.max(0, 1 - g.off) * 100).toFixed(1)}%</strong></p>`)).join('')}</div>`;
   const fits = first.off <= GOOD_MATCH;
-  const preset = closestPreset(first, red, them);
-  const chosen = form.elements.o_preset.value;
   if (cloaked) return `<h3>What they could be wearing (a guess)</h3>
-    <p class="muted">Their stats are hidden, so this is gear on which the buffs you chose would add the red numbers you typed. With other buffs it would be other gear: set their buffs and guild relics as well as you can.${fits ? '' : ` <strong>These buffs would add ${sum(first.red) > sum(red) ? 'more' : 'less'} than you typed, so they probably have ${sum(first.red) > sum(red) ? 'fewer or weaker' : 'more or stronger'} buffs or guild relics.${preset === chosen ? '' : ` "${escapeHtml(PVP.PRESETS[preset])}" comes closer.`} Do not trust this result yet.</strong>`}</p>${cards}`;
+    <p class="muted">Their stats are hidden, so this is gear on which their buffs would add the red numbers you typed. Other gear can fit just as well.${fits ? '' : ` <strong>These buffs would add ${sum(first.red) > sum(red) ? 'more' : 'less'} than you typed, so do not trust this result yet. Check that every buff on their profile is typed with its level, then try other guild relic bonuses.</strong>`}</p>${cards}`;
   return `<h3>${fits ? 'What they probably wear' : 'What they wear is not clear'}</h3>
-    <p class="muted">${fits ? 'The gear whose stats, without the red numbers, come closest to their profile.' : 'No gear fits these stats well. Their level, Hell Forge or red numbers may differ, or their items are not fully crafted. These come closest.'}
-      The red numbers here are what the buffs you chose would give; compare them with their profile.${sum(red) > 0 && preset !== chosen ? ` <strong>"${escapeHtml(PVP.PRESETS[preset])}" fits their red numbers better.</strong>` : ''}</p>
+    <p class="muted">${fits ? 'The gear whose stats, without the red numbers, come closest to their profile. Other gear can fit just as well, because nobody can see where they put their level points.' : 'No gear fits these stats well. Their level, Hell Forge or red numbers may differ, or their items are not fully crafted. These come closest.'}
+      The red numbers here are what the buffs you typed would give; compare them with their profile.</p>
     ${cards}`;
 }
 
-function render({ hardest, cloaked, gear, red, them, results, own, deflected }) {
+function render({ hardest, cloaked, gear, red, results, own, deflected }) {
   shownSetups = [];
   const [best] = results;
   const verdict = hardest ? `Even the best answer to it wins only ${pct(best.win)} of attacks`
     : cloaked ? `If this guess is right, the best set wins ${pct(best.win)} of attacks`
     : best.win >= 0.55 ? `You can beat this player: the best set wins ${pct(best.win)} of attacks` : best.win > 0 ? `This is a hard fight: the best set wins ${pct(best.win)} of attacks` : 'No set at your level beats this player with these buffs';
-  output.innerHTML = `${opponentHtml({ hardest, cloaked, gear, red, them })}
+  output.innerHTML = `${opponentHtml({ hardest, cloaked, gear, red })}
     <h3>${verdict}</h3>
     <div class="pvp-cards">${results.map((r, i) => cardHtml(r, `#${i + 1}`)).join('')}${own ? cardHtml(own, 'Build My Own') : ''}</div>
     <p class="muted">Stats are as your profile would show them with these buffs. "Unresolved" means nobody won after 50 rounds, or their Deflect stopped the attack. Both count as a failed attack.${deflected > 0 ? ` Their Deflect alone stops ${pct(deflected)} of attacks, whatever you wear.` : ''}</p>`;
@@ -285,6 +336,9 @@ form.addEventListener('submit', (e) => { e.preventDefault(); run(false); });
 document.getElementById('pvpHardest').addEventListener('click', () => run(true));
 form.addEventListener('change', (e) => {
   if (/^[om]_(preset|distil)$/.test(e.target.name)) fillPreset(e.target.name[0]);
+  if (/^[om]:/.test(e.target.name)) form.elements[`${e.target.name[0]}_preset`].value = 'custom';
   settings.save(PVP_KEY, Object.fromEntries(new FormData(form)));
 });
+form.addEventListener('input', (e) => { if ('buffFilter' in e.target.dataset) filterBuffs(e.target); });
+form.addEventListener('keydown', (e) => { if (e.key === 'Enter' && 'buffFilter' in e.target.dataset) e.preventDefault(); }); // Enter would start the search for sets
 output.addEventListener('click', (e) => { if (e.target.dataset.pvpOpen) openInBuilder(shownSetups[Number(e.target.dataset.pvpOpen)]); });

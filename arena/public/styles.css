@@ -804,7 +804,7 @@ label.step-name { cursor: pointer; }
 .profile-stat .red-stat { display: flex; align-items: center; gap: 4px; }
 .profile-stat .red-stat input { color: inherit; }
 .buff-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 12px; }
-.buff { display: grid; grid-template-columns: 25px 1fr 68px; gap: 8px; align-items: center; font-size: 0.85rem; }
+.buff { display: grid; grid-template-columns: 25px 1fr 88px; gap: 8px; align-items: center; font-size: 0.85rem; }
 .buff img { border-radius: 4px; background: #000; }
 .pvp-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 14px; margin: 12px 0 20px; }
 .pvp-card { display: flex; flex-direction: column; gap: 10px; }
