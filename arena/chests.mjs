@@ -22,3 +22,24 @@ export async function chestIndex(db) {
     }
     return [...pairs.values()];
 }
+
+const list = json => { try { const value = JSON.parse(json); return Array.isArray(value) ? value : []; } catch { return []; } };
+
+/**
+ * The Guide's map for planning a route: teleport areas (master realms) with the realms they open into, and every realm with its exits.
+ * @param {{query: Function}} db Migrated MySQL client.
+ * @returns {Promise<{areas: Array<{name: string, level: number, entries: number[]}>, realms: Array<[number, string, number|null, number[]]>}>}
+ *   realms are [id, name, level, exits], short because there are thousands.
+ */
+export async function chestMap(db) {
+    const areas = await db.query('SELECT name, min_level, connected_realms FROM master_realms WHERE name IS NOT NULL ORDER BY id');
+    const realms = await db.query('SELECT id, name, min_level, connections FROM realms WHERE name IS NOT NULL ORDER BY id');
+    const ids = (json, key) => [...new Set(list(json).map(entry => Number(entry?.[key])).filter(Number.isSafeInteger))];
+    const levels = new Map(realms.map(row => [Number(row.id), row.min_level]));
+    return {
+        // The Guide rarely gives an area's own level, so its lowest entry realm stands in; an area without entries cannot be used.
+        areas: areas.map(row => ({ row, entries: ids(row.connected_realms, 'realmId').filter(id => (levels.get(id) ?? null) !== null) })).filter(({ entries }) => entries.length)
+            .map(({ row, entries }) => ({ name: row.name, level: Number(row.min_level ?? Math.min(...entries.map(id => levels.get(id)))), entries })),
+        realms: realms.map(row => [Number(row.id), row.name, row.min_level === null ? null : Number(row.min_level), ids(row.connections, 'targetRealmId')]),
+    };
+}

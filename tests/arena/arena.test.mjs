@@ -113,6 +113,15 @@ test('chests: one row per chest and realm, joined with the realm, unknown coordi
     ]);
 });
 
+test('chest map: teleport areas with their entry realms, and every realm with its exits', async () => {
+    await db.query("INSERT INTO master_realms (id, name, min_level, connected_realms) VALUES (61, 'Test Isle', NULL, ?), (62, 'No Way In', 40, '[]')", [JSON.stringify([{ realmId: 72, realmName: 'BEACH', minLevel: 40 }])]);
+    await db.query("INSERT INTO realms (id, name, min_level, connections) VALUES (72, 'BEACH', 40, ?)", [JSON.stringify([{ targetRealmId: 71, targetRealmName: 'DARK CAVE' }])]);
+    const { json } = await call('GET', '/api/chest-map', { cookie: await signIn('bob') });
+    assert.deepEqual(json.areas, [{ name: 'Test Isle', level: 40, entries: [72] }]);
+    assert.deepEqual(json.realms.filter(([id]) => id === 71 || id === 72), [[71, 'DARK CAVE', 40, []], [72, 'BEACH', 40, [71]]]);
+    assert.equal((await call('GET', '/api/chest-map')).status, 401);
+});
+
 test('guide: compact lists with stats, ranks and drops, and one entry in full', async () => {
     const cookie = await signIn('bob');
     await db.query("INSERT INTO items (id, name, rarity, stats, enhancements) VALUES (81, ?, 'Rare', ?, ?)",

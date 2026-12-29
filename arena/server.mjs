@@ -15,7 +15,7 @@ import { getSetting } from '../config/runtime.mjs';
 import { MEDIA_BASE } from '../_gg_data/handler/mediaUrl.js';
 import { BROWSE_KINDS, createCatalogReader } from '../catalog/catalogReader.js';
 import { buildArenaCatalog } from './catalog.mjs';
-import { chestIndex } from './chests.mjs';
+import { chestIndex, chestMap } from './chests.mjs';
 
 const PORT = 8080; // inside the container
 const COOKIE = 'gg_arena';
@@ -29,7 +29,7 @@ const asset = (name, type) => ({ body: fs.readFileSync(new URL(`./public/${name}
 const PAGES = { '/': asset('home.html', 'text/html'), '/arena': asset('index.html', 'text/html'), '/chests': asset('chests.html', 'text/html'), '/guide': asset('guide.html', 'text/html') };
 const LOGIN_PAGE = asset('login.html', 'text/html');
 const PUBLIC_ASSETS = { '/login.js': asset('login.js', 'text/javascript'), '/styles.css': asset('styles.css', 'text/css') };
-const APP_ASSETS = Object.fromEntries(['mode.js', 'moves.js', 'engine.js', 'app.js', 'tracker.js', 'site.js', 'chests.js', 'guide.js'].map(name => [`/${name}`, asset(name, 'text/javascript')]));
+const APP_ASSETS = Object.fromEntries(['mode.js', 'moves.js', 'engine.js', 'app.js', 'tracker.js', 'site.js', 'route.js', 'chests.js', 'guide.js'].map(name => [`/${name}`, asset(name, 'text/javascript')]));
 
 const HEADERS = Object.freeze({
     // The page sets widths and spacing through style attributes; scripts stay limited to these files.
@@ -152,6 +152,7 @@ export function createArenaServer({ store, db, url, masterDiscordId = '', now = 
                 return send(res, 200, { ok: true }, { 'Set-Cookie': cookie('', 0) });
             case 'GET /api/catalog': return sendList(res, 'arena', async () => buildArenaCatalog(await store.catalogRows()));
             case 'GET /api/chests': return sendList(res, 'chests', () => chestIndex(db));
+            case 'GET /api/chest-map': return sendList(res, 'chest-map', () => chestMap(db));
             case 'GET /api/setups': return send(res, 200, await store.setups(account.id));
             case 'POST /api/setups': {
                 const { setups } = await readJson(req);
