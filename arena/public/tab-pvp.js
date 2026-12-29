@@ -38,6 +38,7 @@ function buildForm() {
   document.getElementById('pvpStats_m').innerHTML = STATS.map((s) => `<label class="field"><span>${FULL_NAMES[s]}</span>${input(`m_${s}`)}</label>`).join('');
   for (const side of ['o', 'm']) {
     document.getElementById(`pvpGuild_${side}`).innerHTML = STATS.map((s) => `<label class="field"><span>${FULL_NAMES[s]} %</span><input type="number" name="${side}_g_${s}" min="0" max="10" step="any" value="10" /></label>`).join('');
+    document.getElementById(`pvpAchievements_${side}`).innerHTML = STATS.map((s) => `<label class="check-line"><input type="checkbox" name="${side}_a_${s}" /> ${escapeHtml(PVP.ACHIEVEMENTS[s])}: ${FULL_NAMES[s]} +2%</label>`).join('');
     document.getElementById(`pvpStructures_${side}`).innerHTML = PVP.STRUCTURES.map(([name, points, percent, stats]) => `<label class="field"><span>${name}<br /><small>${stats.map((s) => FULL_NAMES[s]).join(' and ')} +${points || `${percent}%`}</small></span>${input(`${side}_b_${name}`)}</label>`).join('');
     form.elements[`${side}_preset`].innerHTML = Object.entries({ ...PVP.PRESETS, custom: 'Custom: your own mix of buffs and levels' }).map(([key, label]) => `<option value="${key}">${label}</option>`).join('');
     form.elements[`${side}_forge`].innerHTML = Array.from({ length: MAX_FORGE + 1 }, (_, level) => `<option ${level === MAX_FORGE ? 'selected' : ''}>${level}</option>`).join('');
@@ -72,12 +73,12 @@ function filterBuffs(input) {
 }
 
 // --- Builds as fighters ---
-/** Someone who wears gear: { levels: their buffs, naked: their stats without gear, guild: { pct, flat } from guildBonus(), rules: { maxLevel, hellForgeLevel } }. */
+/** Someone who wears gear: { levels: their buffs, naked: their stats without gear, guild: from guildBonus(), rules: { maxLevel, hellForgeLevel } }. */
 function wearer(side, rules) {
   const mine = statsOf('m');
   const typed = sum(mine) > 0 ? mine : undefined;
   // Nobody can see where an opponent put their points: like yours, until their stats tell more
-  return { levels: levelsOf(side), naked: side === 'm' && typed ? mine : PVP.ownStats(rules.maxLevel, typed, numberOf('m_level', 10000)), guild: PVP.guildBonus(byStat((s) => numberOf(`${side}_g_${s}`, 10)), Object.fromEntries(PVP.STRUCTURES.map(([name]) => [name, numberOf(`${side}_b_${name}`, 1000)]))), rules };
+  return { levels: levelsOf(side), naked: side === 'm' && typed ? mine : PVP.ownStats(rules.maxLevel, typed, numberOf('m_level', 10000)), guild: PVP.guildBonus(byStat((s) => numberOf(`${side}_g_${s}`, 10)), Object.fromEntries(PVP.STRUCTURES.map(([name]) => [name, numberOf(`${side}_b_${name}`, 1000)])), byStat((s) => form.elements[`${side}_a_${s}`].checked)), rules };
 }
 
 /** Every worthwhile build of a wearer as a PvP fighter. */
@@ -126,6 +127,14 @@ const distance = (a, b) => STATS.reduce((total, s) => total + Math.abs(a[s] - b[
 
 const gearKey = (build) => build.refs.map((ref) => ref.set?.name ?? ref.item.id).sort().join();
 const SEARCH_MS = 6000;
+const noSets = (gear) => gear.build.refs.every((ref) => !ref.set);
+const manySingles = (gear) => gear.build.refs.filter((ref) => ref.item).length > 2;
+/** The three best, with gear of the other kind (only single items, or with sets) as the third when it fits well too. */
+function bestThree(list) {
+  const three = list.slice(0, 3);
+  const other = list.find((gear) => gear.off <= GOOD_MATCH && noSets(gear) !== noSets(list[0]));
+  return !other || three.includes(other) ? three : [...three.slice(0, 2), other];
+}
 
 /** The gear with the opponent's level points where they explain the red numbers best, or `plain` when their stats without those are known. */
 function withPoints(gear, red, them, plain = null) {
@@ -173,7 +182,7 @@ async function findGear(profile, red, them, job) {
     await job.breathe();
   }
   if (!(byFit()[0]?.off <= GOOD_MATCH)) { tried.clear(); await search(byFit()[0]?.naked ?? them.naked, { ms: SEARCH_MS }); }
-  return byFit().slice(0, 3);
+  return bestThree(byFit());
 }
 
 /**
@@ -194,22 +203,28 @@ async function findGearFromRed(red, them, job, ms = SEARCH_MS) {
   builds.filter((_, i) => i % Math.ceil(builds.length / 200) === 0).forEach((candidate) => add(shown(candidate, them)));
   const tried = new Set();
   const byFit = () => [...found.values()].sort((a, b) => a.off - b.off);
-  for (const end = Date.now() + ms; Date.now() < end;) {
-    const guess = byFit().find((gear) => !tried.has(gear));
-    if (!guess || byFit()[0].off < 0.001) break;
+  const end = Date.now() + ms;
+  for (let turn = 0; Date.now() < end; turn++) {
+    // Sets gain more from buffs than epics do, so the two kinds of gear lead to different stats: the first turns also go to gear without sets, and to sets with many single items
+    const next = byFit().filter((gear) => !tried.has(gear));
+    const kind = turn < 12 ? [null, noSets, (gear) => manySingles(gear) && !noSets(gear)][turn % 3] : null;
+    const guess = (kind && next.find(kind)) ?? next[0];
+    if (!guess || (turn > 5 && byFit()[0].off < 0.001)) break;
     tried.add(guess);
+    const { flat, relics, structures, achievements } = them.guild;
     const target = byStat((s) => {
-      const added = guess.red[s] - them.guild.flat[s]; // the points from guild structures are the same on any gear
-      return (added > 0 ? (Math.max(0, red[s] - them.guild.flat[s]) * (guess.setup.totals[s] + guess.naked[s])) / added : 0) - guess.naked[s];
+      const same = flat[s] * (1 + relics[s] / 100) * (1 + structures[s] / 100) * (1 + achievements[s] / 100); // what the points from guild structures add on any gear
+      const added = guess.red[s] - same;
+      return (added > 0 ? (Math.max(0, red[s] - same) * (guess.setup.totals[s] + guess.naked[s])) / added : 0) - guess.naked[s];
     });
-    (await gearNear(target, them, job, { count: 25, ms: 500, near: true })).forEach(add);
+    (await gearNear(target, them, job, { count: 25, ms: 500, near: true, epics: turn === 0 || manySingles(guess), sets: !manySingles(guess) })).forEach(add);
     await job.breathe();
   }
-  return byFit().slice(0, 3);
+  return bestThree(byFit());
 }
 
 /** Gear with stats near `target`, as shown() with `off`. */
-async function gearNear(target, them, job, { count, ms, near = false } = {}) {
+async function gearNear(target, them, job, { count, ms, near = false, epics = true, sets = true } = {}) {
   const { maxLevel, hellForgeLevel } = them.rules;
   const piecesFrom = (minLevel) => [
     ...dataset.sets.filter((s) => s.level <= maxLevel && s.level >= minLevel).map((set) => ({ mask: set.mask, totals: calculateEffectiveSetStats(set, hellForgeLevel), ref: { set } })),
@@ -217,11 +232,13 @@ async function gearNear(target, them, job, { count, ms, near = false } = {}) {
   ];
   const all = Math.max(1, sum(target));
   // Players wear gear near their level. Among all levels many combinations have nearly the same stats, so those come second
-  let found = await PVP.matchGear(piecesFrom(Math.min(maxLevel * 0.8, maxLevel - 100)), target, job, count, ms);
+  let found = !sets ? [] : await PVP.matchGear(piecesFrom(Math.min(maxLevel * 0.8, maxLevel - 100)), target, job, count, ms);
   if (!near && !(found[0]?.off / all <= GOOD_MATCH)) {
     const wider = await PVP.matchGear(piecesFrom(0), target, job, count, ms);
     if (wider[0] && !(found[0]?.off <= wider[0].off)) found = wider;
   }
+  const wearable = !epics ? [] : piecesFrom(0).filter(({ ref }) => (ref.set ? ref.set.level >= maxLevel * 0.8 : ref.item.rarity === 'Epic')); // epics are worn long after their level
+  if (epics) found = [...found, ...await PVP.matchSingles(wearable, target, job, count)];
   return found.map(({ refs, off }) => ({ ...shown(fighterOf(withBuffs(refs, them.levels, () => hellForgeLevel), them), them), off: off / all }));
 }
 

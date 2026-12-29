@@ -125,9 +125,29 @@ test('level points: at most two for every level gained, spent where they explain
 });
 
 test('guild structures add points or 0.1% per level, on top of the relics', () => {
-  const bonus = globalThis.PvpEngine.guildBonus({ att: 10 }, { 'Battle Totem': 20, 'Sharpening Stone': 25, Armory: 3, Weaponsmith: 4, 'Health Shrine': 19 });
-  assert.deepEqual(bonus, { pct: stats(12.5, 0, 0, 0, 0), flat: stats(40, 6, 6, 12, 95) });
   const none = stats(0, 0, 0, 0, 0);
+  const bonus = globalThis.PvpEngine.guildBonus({ att: 10 }, { 'Battle Totem': 20, 'Sharpening Stone': 25, Armory: 3, Weaponsmith: 4, 'Health Shrine': 19 });
+  assert.deepEqual(bonus, { flat: stats(40, 6, 6, 12, 95), relics: stats(10, 0, 0, 0, 0), structures: stats(2.5, 0, 0, 0, 0), achievements: none });
   const gear = { totals: stats(900, 0, 0, 0, 0), bonus: none, eliteBonus: none, epic: 0, common: 0, complete: false, sets: 0, allSet: false, close: false };
-  assert.deepEqual(profileStats(gear, stats(100, 1, 1, 1, 10), {}, bonus), stats(1165, 7, 7, 13, 105));
+  assert.deepEqual(profileStats(gear, stats(100, 1, 1, 1, 10), {}, bonus), stats(1173, 7, 7, 13, 105));
+  // Two real players of one guild in nine epics, without buffs that raise stats there
+  const guild = globalThis.PvpEngine.guildBonus(stats(10, 10, 10, 10, 10), { 'Battle Totem': 40, Armory: 40, Weaponsmith: 30, 'Health Shrine': 40, 'Sharpening Stone': 20, 'Guard Tower': 20, Artificer: 20, 'War Shrine': 20, 'Healing Tent': 10 }, stats(true, true, false, true, true));
+  assert.deepEqual(profileStats({ ...gear, totals: stats(39587, 47248, 21886, 101749, 2846) }, none, {}, guild), stats(45398, 54166, 24647, 116550, 3453));
+  assert.deepEqual(profileStats({ ...gear, totals: stats(39107, 81474, 12530, 74897, 2830) }, none, {}, guild), stats(44849, 93336, 14149, 85819, 3435));
+});
+
+test('matchSingles finds nine single items, and a set with single items', async () => {
+  const { matchSingles } = globalThis.PvpEngine;
+  let seed = 9;
+  const random = (n) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return Math.floor((seed / 2 ** 32) * n); };
+  const pieces = [];
+  const add = (mask, size) => pieces.push({ mask, totals: stats(...Array.from({ length: 5 }, () => random(size))), ref: pieces.length });
+  for (let slot = 0; slot < 9; slot++) for (let i = 0; i < 5; i++) add(1 << slot, 3000);
+  add(0b111, 9000);
+  for (const worn of [[0, 5, 10, 15, 20, 25, 30, 35, 40], [45, 16, 21, 26, 31, 36, 41]]) {
+    const total = (refs) => stats(...['att', 'def', 'arm', 'dam', 'hp'].map((s) => refs.reduce((sum, id) => sum + pieces[id].totals[s], 0)));
+    const [best] = await matchSingles(pieces, total(worn), { breathe() {} }, 5, 400);
+    assert.equal(best.off, 0);
+    assert.deepEqual(total(best.refs), total(worn));
+  }
 });

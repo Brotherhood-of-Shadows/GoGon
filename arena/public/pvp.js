@@ -62,10 +62,13 @@
   // Guild structures: [name, points per level, % per level, stats]
   const STRUCTURES = [['Battle Totem', 2, 0, ['att']], ['Armory', 2, 0, ['def', 'arm']], ['Weaponsmith', 3, 0, ['dam']], ['Health Shrine', 5, 0, ['hp']],
     ['Sharpening Stone', 0, 0.1, ['att']], ['Guard Tower', 0, 0.1, ['def']], ['Artificer', 0, 0.1, ['arm']], ['War Shrine', 0, 0.1, ['dam']], ['Healing Tent', 0, 0.1, ['hp']]];
-  /** What a guild adds to each stat: { pct, flat }. relics: { stat: % }, structures: { name: level }. */
-  function guildBonus(relics, structures = {}) {
+  // Guild achievements: +2% of one stat for every member
+  const ACHIEVEMENTS = { att: 'Open Season', def: "Ain't Easy Being Green", arm: 'Rock Bottom', dam: 'Reign of Fire', hp: 'Gone Fishing' };
+  /** What a guild adds to each stat: { flat, relics, structures, achievements }, the last three in %. relics: { stat: % }, structures: { name: level }, achieved: { stat: true }. */
+  function guildBonus(relics, structures = {}, achieved = {}) {
     const of = (s, column) => STRUCTURES.reduce((sum, row) => sum + (row[3].includes(s) ? row[column] * (structures[row[0]] ?? 0) : 0), 0);
-    return { pct: Object.fromEntries(STATS.map((s) => [s, (relics[s] ?? 0) + of(s, 2)])), flat: Object.fromEntries(STATS.map((s) => [s, of(s, 1)])) };
+    const each = (value) => Object.fromEntries(STATS.map((s) => [s, value(s)]));
+    return { flat: each((s) => of(s, 1)), relics: each((s) => relics[s] ?? 0), structures: each((s) => of(s, 2)), achievements: each((s) => (achieved[s] ? 2 : 0)) };
   }
 
   const START = { att: 1, def: 1, arm: 1, dam: 1, hp: 10 }; // a new character
@@ -102,12 +105,18 @@
       : forged[s] + share(forged[s] - item[s], 0.5 * levelOf(levels, 'Epic Forge')) + share(item.craft?.[s] ?? 0, 0.5 * levelOf(levels, 'Epic Craft')) + share(forged[s], pct)]));
   }
 
-  /** The stats a profile shows. gear: { totals, bonus, eliteBonus, sets, allSet, complete, close, epic, common }, where totals hold bonus (all set bonuses) and that holds eliteBonus (of Super Elite sets); naked: the player's stats without gear or buffs; guild: from guildBonus(). shortcut: its percentages count gear and own points, not each other; correct it if a profile disagrees. */
+  /** The stats a profile shows. gear: { totals, bonus, eliteBonus, sets, allSet, complete, close, epic, common }, where totals hold bonus (all set bonuses) and that holds eliteBonus (of Super Elite sets); naked: the player's stats without gear or buffs; guild: from guildBonus(). Points from structures come first, then the relics' %, then the structures' %, then the achievements' %, each rounded up: exact on two real profiles without gear buffs. */
   function profileStats(gear, naked, levels, guild = guildBonus({})) {
     const of = (name) => levelOf(levels, name);
     const base = (s) => naked[s] + share(naked[s], BASE.reduce((sum, [name, per, stats]) => sum + (stats.includes(s) ? per * of(name) : 0), 0));
     const bonus = (s) => share(Math.max(0, gear.bonus[s]), 0.05 * of('Attune')) + share(Math.max(0, gear.eliteBonus[s]), 0.1 * of('All For One'));
-    const out = Object.fromEntries(STATS.map((s) => [s, Math.max(0, gear.totals[s] + bonus(s) + base(s) + share(Math.max(0, gear.totals[s] + naked[s]), guild.pct[s]) + guild.flat[s])]));
+    const fromGuild = (s) => {
+      const own = Math.max(0, gear.totals[s] + naked[s]);
+      const withRelics = own + guild.flat[s] + share(own + guild.flat[s], guild.relics[s]);
+      const withStructures = withRelics + share(withRelics, guild.structures[s]);
+      return withStructures + share(withStructures, guild.achievements[s]) - own;
+    };
+    const out = Object.fromEntries(STATS.map((s) => [s, Math.max(0, gear.totals[s] + bonus(s) + base(s) + fromGuild(s))]));
     out.def += share(Math.max(0, gear.totals.att - gear.bonus.att), 0.05 * of('Defensive Aura'));
     out.arm += share(Math.max(0, gear.totals.dam - gear.bonus.dam), 0.05 * of('Layered Armor'));
     for (const when of ['sets', 'allSet', 'complete', 'close', 'epic', 'common']) {
@@ -436,5 +445,56 @@
     return best;
   }
 
-  root.PvpEngine = { RATES, matchGear, BUFFS, ATTACK_ONLY, DEFEND_ONLY, ENHANCEMENTS, PRESETS, presetLevel, STRUCTURES, guildBonus, ownStats, spendPoints, pieceStats, profileStats, createFighter, deflected, odds, best, hardestToBeat };
+  /**
+   * matchGear() for players who wear epics: a single item in every slot, or up to two sets with single items in the rest. There are far too
+   * many combinations to try, so it starts from random gear, swaps the best two items at a time until nothing helps, and starts over.
+   * shortcut: after `ms` it answers with the best so far, usually well under 1% off; give it more time if that is too much.
+   */
+  async function matchSingles(pieces, target, job, count = 12, ms = 150) {
+    const values = (stats) => STATS.map((s) => stats[s]);
+    const list = pieces.map(({ mask, totals, ref }) => ({ mask, ref, stats: values(totals) }));
+    const sets = list.filter(({ mask }) => mask & (mask - 1));
+    const singles = Array.from({ length: 9 }, (_, slot) => list.filter(({ mask }) => mask === 1 << slot));
+    const pick = (from) => from[Math.floor(Math.random() * from.length)];
+    const found = new Map(); // what is worn -> { refs, off }
+    const end = Date.now() + ms;
+    for (let round = 0; Date.now() < end; round++) {
+      const worn = [];
+      let free = 511;
+      for (let i = round % 3; i > 0 && sets.length > 0; i--) {
+        const set = pick(sets);
+        if ((set.mask & free) === set.mask) { worn.push(set); free ^= set.mask; }
+      }
+      const slots = singles.filter((items, slot) => free & (1 << slot) && items.length > 0);
+      const chosen = slots.map(pick);
+      const left = values(target).map((value, i) => value - [...worn, ...chosen].reduce((total, piece) => total + piece.stats[i], 0));
+      let off = left.reduce((total, value) => total + Math.abs(value), 0);
+      for (let better = true; better;) {
+        better = false;
+        for (let a = 0; a < slots.length; a++) {
+          for (let b = a + 1; b < slots.length; b++) {
+            const rest = left.map((value, i) => value + chosen[a].stats[i] + chosen[b].stats[i]);
+            let swap = null;
+            for (const x of slots[a]) {
+              const [r0, r1, r2, r3, r4] = [rest[0] - x.stats[0], rest[1] - x.stats[1], rest[2] - x.stats[2], rest[3] - x.stats[3], rest[4] - x.stats[4]];
+              for (const y of slots[b]) {
+                const apart = Math.abs(r0 - y.stats[0]) + Math.abs(r1 - y.stats[1]) + Math.abs(r2 - y.stats[2]) + Math.abs(r3 - y.stats[3]) + Math.abs(r4 - y.stats[4]);
+                if (apart < off) { off = apart; swap = [x, y]; }
+              }
+            }
+            if (!swap) continue;
+            [chosen[a], chosen[b]] = swap;
+            rest.forEach((value, i) => { left[i] = value - swap[0].stats[i] - swap[1].stats[i]; });
+            better = true;
+          }
+        }
+      }
+      const all = [...worn, ...chosen];
+      if (all.length > 0) found.set(all.map((piece) => list.indexOf(piece)).sort().join(), { refs: all.map(({ ref }) => ref), off });
+      await job.breathe();
+    }
+    return [...found.values()].sort((a, b) => a.off - b.off).slice(0, count);
+  }
+
+  root.PvpEngine = { RATES, matchGear, matchSingles, BUFFS, ATTACK_ONLY, DEFEND_ONLY, ENHANCEMENTS, PRESETS, presetLevel, STRUCTURES, ACHIEVEMENTS, guildBonus, ownStats, spendPoints, pieceStats, profileStats, createFighter, deflected, odds, best, hardestToBeat };
 })(typeof window === 'undefined' ? globalThis : window);
