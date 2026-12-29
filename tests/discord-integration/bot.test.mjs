@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 
-const realDiscord = await import('discord.js');
+// Named exports only: Node 26 defines the mocks on the default export, whose properties are locked
+const { default: _default, 'module.exports': _cjs, ...realDiscord } = await import('discord.js');
 
 const rest = { token: null, puts: [], fail: null };
 const logins = [];

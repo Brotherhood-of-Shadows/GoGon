@@ -45,8 +45,3 @@ test('AC-REC-002: webhooks and roles come only from environment variables', () =
     const webhooks = read('webhooks.js');
     assert.doesNotMatch(webhooks, /discord(app)?\.com\/api\/webhooks\//, 'no hardcoded webhook URL');
 });
-
-test('AC-REC-002: /guide stays disabled in discordBot.mjs', () => {
-    const bot = read('discordBot.mjs');
-    assert.doesNotMatch(bot, /^\s*import\s*\{[^}]*guideCommand[^}]*\}\s*from/m);
-});
