@@ -26,9 +26,11 @@ const WINDOW_MS = 15 * 60_000;
 const STATUS = { invalid: 400, missing: 404, conflict: 409 };
 
 const asset = (name, type) => ({ body: fs.readFileSync(new URL(`./public/${name}`, import.meta.url)), type: `${type}; charset=utf-8` });
+const binary = (name, type) => ({ body: fs.readFileSync(new URL(`./public/${name}`, import.meta.url)), type });
 const PAGES = { '/': asset('home.html', 'text/html'), '/arena': asset('index.html', 'text/html'), '/chests': asset('chests.html', 'text/html'), '/guide': asset('guide.html', 'text/html') };
 const LOGIN_PAGE = asset('login.html', 'text/html');
-const PUBLIC_ASSETS = { '/login.js': asset('login.js', 'text/javascript'), '/styles.css': asset('styles.css', 'text/css'), '/favicon.ico': { body: fs.readFileSync(new URL('./public/favicon.ico', import.meta.url)), type: 'image/x-icon' } };
+const PUBLIC_ASSETS = { '/login.js': asset('login.js', 'text/javascript'), '/styles.css': asset('styles.css', 'text/css'), '/favicon.ico': binary('favicon.ico', 'image/x-icon'),
+    '/crest.webp': binary('crest.webp', 'image/webp'), '/icons.webp': binary('icons.webp', 'image/webp'), '/cinzel.woff2': binary('cinzel.woff2', 'font/woff2') };
 const APP_ASSETS = Object.fromEntries(['mode.js', 'moves.js', 'engine.js', 'pvp.js', 'app.js', 'arena-core.js', 'tab-optimizer.js', 'tab-builder.js', 'tab-pvp.js', 'tab-saved.js', 'tab-tournament.js', 'tab-explorer.js', 'tracker.js', 'site.js', 'route.js', 'chest-route.js', 'chests.js', 'guide.js'].map(name => [`/${name}`, asset(name, 'text/javascript')]));
 
 // Buff name -> skill ID, which names its picture on the game's image server
@@ -36,7 +38,7 @@ const BUFF_IDS = JSON.parse(fs.readFileSync(new URL('../discord_modules/buff_dat
 
 const HEADERS = Object.freeze({
     // The page sets widths and spacing through style attributes; scripts stay limited to these files.
-    'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' ${MEDIA_BASE}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+    'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; font-src 'self'; img-src 'self' ${MEDIA_BASE}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',

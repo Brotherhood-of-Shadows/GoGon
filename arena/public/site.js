@@ -78,6 +78,22 @@ window.Site = (() => {
     root.replaceChildren(el('div', { className: 'table-wrapper' }, el('table', { className: 'data-table' }, el('thead', {}, head), body)), more);
   }
 
+  /** Puts − and + in the number fields of `root`; the keyboard has the arrow keys for that. */
+  function steppers(root = document) {
+    for (const input of root.querySelectorAll('input[type="number"]:not(.number > input, .inline-mini-input)')) {
+      const limit = (value, otherwise) => (value === '' ? otherwise : Number(value));
+      const button = (sign, text) => el('button', { type: 'button', tabIndex: -1, 'aria-hidden': 'true', onclick: () => {
+        const next = (Number(input.value) || 0) + sign * (Number(input.step) || 1);
+        input.value = Math.min(limit(input.max, Infinity), Math.max(limit(input.min, -Infinity), next));
+        for (const type of ['input', 'change']) input.dispatchEvent(new Event(type, { bubbles: true }));
+      } }, text);
+      const box = el('span', { className: 'number' });
+      input.replaceWith(box);
+      box.append(input, button(-1, '−'), button(1, '+')); // the field first: a label belongs to the first control in it
+    }
+  }
+  steppers();
+
   // Name colours as in the game (styles.css, .q-*). A creature's rank is only in its name: "(Champion)", "(Dragon LE)", "(Xmas Titan)".
   const rarityClass = (rarity) => (rarity ? `q-${rarity.replace(/ \(.*\)$/, '').toLowerCase().replaceAll(' ', '-')}` : '');
   const creatureClass = (name) => `q-${name.match(/\((Champion|Elite|Super Elite)\)$/)?.[1].toLowerCase().replace(' ', '-') ?? (/(\(Legendary| LE|\(LE)\)$/.test(name) ? 'legendary' : /Titan\)$/.test(name) ? 'titan' : 'common')}`;
@@ -87,5 +103,5 @@ window.Site = (() => {
     window.location.reload();
   });
 
-  return { el, get: (path) => api('GET', path), send: api, rarityClass, creatureClass, settings, sorted, between, show, table };
+  return { el, get: (path) => api('GET', path), send: api, rarityClass, creatureClass, settings, sorted, between, show, table, steppers };
 })();

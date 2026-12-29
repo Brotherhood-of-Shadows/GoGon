@@ -498,6 +498,7 @@ export function openItemPicker(slot, maxLevel, hellForgeLevel, onPick) {
   };
   document.getElementById('pickerTitle').textContent = `Choose a ${slot}, up to level ${maxLevel}`;
   document.getElementById('pickerFilterSlot').innerHTML = filterBar('picker', { rarity: true });
+  window.Site.steppers(document.getElementById('pickerFilterSlot'));
   document.getElementById('pickerFilters').addEventListener('input', render);
   pickItem = (id) => { const { stats, ...item } = entries.find((it) => it.id === id); onPick(item); };
   render();

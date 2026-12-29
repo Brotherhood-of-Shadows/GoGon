@@ -68,6 +68,7 @@
       el('details', { open: moreInUse }, el('summary', {}, 'More filters'), el('div', { className: 'filter-bar' }, more)),
       el('button', { type: 'reset', className: 'btn btn-secondary btn-sm' }, 'Clear everything'),
     );
+    window.Site.steppers(form);
   }
 
   function render(list) {

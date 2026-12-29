@@ -8,6 +8,7 @@ import { builtSetup, equipped, openInBuilder } from './tab-builder.js';
 const PVP = window.PvpEngine;
 const PVP_KEY = 'gogon_arena_pvp';
 const FULL_NAMES = { att: 'Attack', def: 'Defense', arm: 'Armor', dam: 'Damage', hp: 'Health' };
+const SHORT_NAMES = { att: 'Atk', def: 'Def', arm: 'Arm', dam: 'Dmg', hp: 'HP' };
 const GOOD_MATCH = 0.05; // how far off the stats may be, as a share of their sum, before the found gear is not trusted
 const form = document.getElementById('pvpForm');
 const status = document.getElementById('pvpStatus');
@@ -30,22 +31,26 @@ const presetOf = (side, name) => PVP.presetLevel(form.elements[`${side}_preset`]
 function buildForm() {
   const input = (name, value = '') => `<input type="number" name="${escapeHtml(name)}" min="0" value="${value}" />`;
   const icon = (name) => `<img src="https://cdn2.fallensword.com/skills/${dataset.buffIds[name]}.png" alt="" width="25" height="25" loading="lazy" referrerpolicy="no-referrer" />`;
+  const picture = (i) => `<span class="icon" style="--i:${i}" aria-hidden="true"></span>`; // icons.webp: the stats, then the structures
   const groups = { gear: 'Buffs that raise stats', fight: 'Buffs in the fight', optional: 'Buffs with a downside or a condition (off unless you use them)' };
-  document.getElementById('pvpStats_o').innerHTML = STATS.map((s) => `
-    <div class="profile-stat"><label for="o_${s}">${FULL_NAMES[s]}</label><input type="number" id="o_${s}" name="o_${s}" min="0" />
-      <span class="red-stat">(+<input type="number" name="r_${s}" min="0" aria-label="${FULL_NAMES[s]}, red number" />)</span></div>`).join('');
-  document.getElementById('pvpStats_m').innerHTML = STATS.map((s) => `<label class="field"><span>${FULL_NAMES[s]}</span>${input(`m_${s}`)}</label>`).join('');
+  document.getElementById('pvpStats_o').innerHTML = `<div class="stat-row stat-head"><span>Stat</span><span>Base</span><span class="red-stat">Buff (red numbers)</span></div>${STATS.map((s, i) => `
+    <div class="stat-row"><label for="o_${s}">${picture(i)}${FULL_NAMES[s]}</label><input type="number" id="o_${s}" name="o_${s}" min="0" placeholder="0" />
+      <span class="red-field"><input type="number" name="r_${s}" min="0" placeholder="0" aria-label="${FULL_NAMES[s]}, red number" /></span></div>`).join('')}`;
+  document.getElementById('pvpStats_m').innerHTML = `<div class="stat-row stat-head"><span>Stat</span><span>Base stat</span></div>${STATS.map((s, i) => `
+    <div class="stat-row"><label for="m_${s}">${picture(i)}${FULL_NAMES[s]}</label><input type="number" id="m_${s}" name="m_${s}" min="0" placeholder="0" /></div>`).join('')}`;
   for (const side of ['o', 'm']) {
-    document.getElementById(`pvpGuild_${side}`).innerHTML = STATS.map((s) => `<label class="field"><span>${FULL_NAMES[s]} %</span><input type="number" name="${side}_g_${s}" min="0" max="10" step="any" value="10" /></label>`).join('');
-    document.getElementById(`pvpAchievements_${side}`).innerHTML = STATS.map((s) => `<label class="check-line"><input type="checkbox" name="${side}_a_${s}" /> ${escapeHtml(PVP.ACHIEVEMENTS[s])}: ${FULL_NAMES[s]} +2%</label>`).join('');
-    document.getElementById(`pvpStructures_${side}`).innerHTML = PVP.STRUCTURES.map(([name, points, percent, stats]) => `<label class="field"><span>${name}<br /><small>${stats.map((s) => FULL_NAMES[s]).join(' and ')} +${points || `${percent}%`}</small></span>${input(`${side}_b_${name}`)}</label>`).join('');
+    document.getElementById(`pvpGuild_${side}`).innerHTML = STATS.map((s, i) => `<label class="tool">${picture(i)}<span>${SHORT_NAMES[s]} %</span><input type="number" name="${side}_g_${s}" min="0" max="10" step="any" value="10" /></label>`).join('');
+    document.getElementById(`pvpAchievements_${side}`).innerHTML = STATS.map((s) => `<label class="check-chip"><input type="checkbox" name="${side}_a_${s}" /> ${escapeHtml(PVP.ACHIEVEMENTS[s])}: ${SHORT_NAMES[s]} +2%</label>`).join('');
+    document.getElementById(`pvpStructures_${side}`).innerHTML = PVP.STRUCTURES.map(([name, points, percent, stats], i) => `<label class="tool">${picture(STATS.length + i)}<span>${name}<small>+${points || `${percent}%`} ${stats.map((s) => SHORT_NAMES[s]).join('/')}</small></span>${input(`${side}_b_${name}`).replace(' />', ' placeholder="0" />')}</label>`).join('');
     form.elements[`${side}_preset`].innerHTML = Object.entries({ ...PVP.PRESETS, custom: 'Custom: your own mix of buffs and levels' }).map(([key, label]) => `<option value="${key}">${label}</option>`).join('');
-    form.elements[`${side}_forge`].innerHTML = Array.from({ length: MAX_FORGE + 1 }, (_, level) => `<option ${level === MAX_FORGE ? 'selected' : ''}>${level}</option>`).join('');
+    form.elements[`${side}_forge`].innerHTML = Array.from({ length: MAX_FORGE + 1 }, (_, level) => `<option value="${level}" ${level === MAX_FORGE ? 'selected' : ''}>Lv. ${level}</option>`).join('');
     document.getElementById(`pvpBuffs_${side}`).innerHTML = `<input type="search" data-buff-filter placeholder="Find a buff by name" aria-label="Find a buff by name" />
       <p class="muted" role="status"></p>${groupsOf.map((group) => `<section><h4>${groups[group]}</h4>
       <div class="buff-grid">${groupBuffs(side, group).map((name) => `<label class="buff" title="${escapeHtml(name)}">${icon(name)}<span>${escapeHtml(name)}${PVP.POTION_ONLY.includes(name) ? ' <small>potion only</small>' : ''}</span>${input(`${side}:${name}`)}</label>`).join('')}</div></section>`).join('')}`;
   }
   document.getElementById('pvpEnh').innerHTML = PVP.ENHANCEMENTS.map((name, i) => `<label class="field"><span>${name}<br /><small>${i === 6 ? '+10% attack and damage' : `works ${Math.round(PVP.RATES[i] * 100)}%`} at 100</small></span>${input(`e_${i}`, 100).replace(' />', ' max="150" />')}</label>`).join('');
+
+  window.Site.steppers(form);
 
   const stored = settings.load(PVP_KEY);
   for (const field of form.elements) if (field.type === 'checkbox' && Object.keys(stored).length > 0) field.checked = stored[field.name] === 'on';

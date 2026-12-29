@@ -7,6 +7,7 @@ import { openInBuilder } from './tab-builder.js';
 
 const { simulateSingleFight } = window.ArenaEngine;
 document.getElementById('savedFilterSlot').innerHTML = filterBar('saved');
+window.Site.steppers(document.getElementById('savedFilterSlot'));
 
 function runMonteCarloSimulation(fighterA, fighterB, trials, arena) {
   let aWins = 0;

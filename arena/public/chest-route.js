@@ -67,6 +67,7 @@ window.ChestRoutePage = (() => {
       field('From level', number('min', 1, { max: 10000, required: true })), field('To your level', number('max', '', { max: 10000, required: true, placeholder: 'Your level' })),
       field('Teleports', number('teleports', '', { placeholder: 'All' })),
       el('button', { type: 'submit', className: 'btn btn-primary' }, 'Plan route'));
+    window.Site.steppers(form);
     const plan = el('div', { 'aria-live': 'polite' });
     const history = el('div');
 
