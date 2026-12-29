@@ -73,7 +73,7 @@ test('cards carry each kind\'s fields and bounded relations without provenance o
     });
     assert.deepEqual(item.relations, {
         droppedBy: { kind: 'creature', total: 1, entries: [{ kind: 'creature', id: 2277, name: 'Glacial Rat', known: true }] },
-        setPieces: { kind: 'item', total: 1, entries: [{ kind: 'item', id: 17071, name: 'Twangy Helm', known: true }] },
+        setPieces: { kind: 'item', total: 1, entries: [{ kind: 'item', id: 17071, name: 'Twangy Helm', known: true, rarity: 'Epic' }] },
     });
     assert.doesNotMatch(JSON.stringify(item), /runId|provenance|attempts|observation|hash/i);
 

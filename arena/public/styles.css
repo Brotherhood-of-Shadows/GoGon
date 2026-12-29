@@ -660,8 +660,8 @@ input:focus, select:focus {
 .login-page { max-width: 420px; padding-top: 10vh; }
 .login-page h1 { margin-top: 0; font-size: 1.3rem; }
 .inline-item-name { min-width: 180px; }
-#itemPicker { width: min(960px, 94vw); max-height: 88vh; color: var(--text); overflow: auto; }
-#itemPicker::backdrop { background: rgba(0, 0, 0, 0.6); }
+dialog.picker { width: min(1080px, 94vw); max-height: 88vh; margin: auto; color: var(--text); overflow: auto; }
+dialog.picker::backdrop { background: rgba(0, 0, 0, 0.6); }
 #historyView .table-wrapper, #accountHistoryView .table-wrapper { margin-top: 12px; }
 
 /* GoGon site: shared navigation, chests and guide */
@@ -696,3 +696,77 @@ input:focus, select:focus {
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; }
 .stored-text { white-space: pre-line; }
+
+/* Name colours as in the game; creature ranks share them */
+.q-common { color: #ffffff; }
+.q-rare, .q-champion { color: #35c9f5; }
+.q-unique, .q-elite { color: #ff6ad5; }
+.q-legendary { color: #ffc933; }
+.q-crystalline { color: #b18cff; }
+.q-epic, .q-titan { color: #3ddc84; }
+.q-super-elite { color: #ff6b6b; }
+/* Chests take the colour of the key that opens them */
+#view a.key-unknown { color: #ffffff; }
+#view a.key-bronze { color: #d98a4b; }
+#view a.key-silver { color: #b9c3d0; }
+#view a.key-gold { color: #ffc933; }
+#view a.key-crystal { color: #6fe3ec; }
+
+/* Build My Own */
+.builder-actions { margin: 12px 0; }
+.data-table select { width: auto; padding: 4px 8px; }
+
+/* Chest routes */
+#view a.route-button { color: #fff; text-decoration: none; }
+.route-form { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr auto; gap: 12px; align-items: end; background: var(--surface-alt); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; margin: 14px 0; }
+.field { display: grid; gap: 5px; }
+.field > span { font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 14px 0; }
+.tile { display: flex; flex-direction: column; gap: 2px; background: var(--surface-alt); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
+.tile strong { font-size: 1.6rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.tile-label, .tile-note, .tile small { font-size: 0.78rem; color: var(--muted); }
+.tile-action { justify-content: center; gap: 6px; text-align: center; }
+.route-summary { position: sticky; top: 0; z-index: 1; background: var(--surface); padding-bottom: 10px; }
+.route-summary progress { appearance: none; display: block; width: 100%; height: 8px; border: 0; border-radius: 99px; overflow: hidden; background: var(--surface-alt); }
+.route-summary progress::-webkit-progress-bar { background: var(--surface-alt); }
+.route-summary progress::-webkit-progress-value { background: var(--success); }
+.route-summary progress::-moz-progress-bar { background: var(--success); }
+.stops { display: grid; gap: 10px; }
+.stop { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-alt); overflow: hidden; }
+.stop[open] { border-color: var(--primary); }
+.stop summary { display: flex; align-items: center; gap: 12px; padding: 10px 14px; cursor: pointer; list-style: none; }
+.stop summary::-webkit-details-marker { display: none; }
+.stop summary::after { content: '▸'; color: var(--muted); }
+.stop[open] summary::after { content: '▾'; }
+.stop summary img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; }
+.stop-number { display: grid; place-items: center; min-width: 30px; height: 30px; border-radius: 99px; background: rgba(79, 140, 255, 0.18); color: var(--primary); font-weight: 700; font-size: 0.85rem; }
+.stop-title { display: grid; flex: 1; }
+.stop-title .muted { font-size: 0.8rem; }
+.stop-note { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stop.finished .stop-number { background: rgba(46, 204, 113, 0.2); color: var(--success); }
+.stop.finished .stop-title { opacity: 0.6; }
+.steps { list-style: none; margin: 0; padding: 4px 14px 12px; background: var(--surface); }
+.step { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 10px; border-left: 3px solid var(--border); }
+.step:hover { background: rgba(255, 255, 255, 0.03); }
+.step-name { display: flex; align-items: center; gap: 10px; flex: 1; }
+label.step-name { cursor: pointer; }
+.step input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--success); }
+.step.next { border-left-color: var(--primary); background: rgba(79, 140, 255, 0.12); }
+.step.done { border-left-color: var(--success); }
+.step.done .step-name span { color: var(--muted); }
+.step.has-chest { background: rgba(245, 176, 65, 0.12); border-left-color: var(--accent); }
+.step.has-chest .step-name span { color: var(--text); font-weight: 600; }
+.walk-back { margin: 0; padding: 4px 10px 4px 13px; font-size: 0.78rem; color: var(--muted); font-style: italic; }
+.chip { border: 1px solid var(--border); border-radius: 99px; padding: 1px 10px; font-size: 0.78rem; color: var(--muted); white-space: nowrap; }
+.stepper { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.stepper button { width: 34px; height: 32px; border: 0; background: var(--surface-alt); color: var(--text); font-size: 1.05rem; cursor: pointer; }
+.stepper button:hover:not(:disabled) { background: var(--primary); color: #fff; }
+.stepper button:disabled { opacity: 0.35; cursor: default; }
+.stepper output { min-width: 34px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stop summary:focus-visible, .stepper button:focus-visible, .step input:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.empty { padding: 24px; text-align: center; color: var(--muted); }
+@media (max-width: 760px) {
+  .route-form { grid-template-columns: 1fr 1fr; }
+  .route-form .btn { grid-column: 1 / -1; }
+  .route-summary { position: static; }
+}

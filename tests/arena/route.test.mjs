@@ -13,6 +13,11 @@ const plan = (options) => planRoute({ areas, realms, finds, minLevel: 1, maxLeve
 test('visits the best areas first, never above the level, through unknown levels or into a realm twice', () => {
   assert.deepEqual(plan(), [['A', [1, 2, 3], 8], ['B', [10, 11], 5], ['C', [30, 31], 1]]);
 });
+test('teleports to the same entry again until every realm in reach is covered', () => {
+  const star = [[1, 'hub', 5, [2, 3]], [2, 'left', 5, [1]], [3, 'right', 5, [1]]];
+  const route = planRoute({ areas: [{ name: 'A', level: 5, entries: [1] }], realms: star, finds: new Map([[2, 4], [3, 2]]), minLevel: 1, maxLevel: 10, stops: Infinity, moves: 1 });
+  assert.deepEqual(route.map(({ path }) => path), [[1, 2], [1, 3]]);
+});
 test('respects the moves, stops and lowest level', () => {
   assert.deepEqual(plan({ moves: 1, stops: 1 }), [['A', [2, 3], 6]]);
   assert.deepEqual(plan({ minLevel: 6 }), [['B', [10, 11], 5]]);

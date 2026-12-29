@@ -105,11 +105,12 @@ test('chests: one row per chest and realm, joined with the realm, unknown coordi
     for (const [at, realm, x, y] of [['2023-01-01', 'Dark Cave', -1, -1], ['2026-01-02', 'DARK CAVE', 1, 2], ['2026-01-03', 'DARK CAVE', 1, 2], ['2026-01-01', 'Lost Place', 3, 4]]) {
         await db.query('INSERT INTO chest_spawns (found_at, chest_name, realm_name, x, y) VALUES (?, ?, ?, ?, ?)', [at, 'Gold Chest', realm, x, y]);
     }
+    await db.query("INSERT INTO items (id, name, guideSections) VALUES (8547, 'Gold Key', ?)", [JSON.stringify([{ heading: 'Notes', text: 'Bound' }, { heading: 'Can Open', text: 'Steel Chest\nGold Chest' }])]);
     const { status, json } = await call('GET', '/api/chests', { cookie: await signIn('bob') });
     assert.equal(status, 200);
     assert.deepEqual(json.sort((a, b) => b.found - a.found), [
-        { chest: 'Gold Chest', realm: 'DARK CAVE', realmId: 71, level: 40, found: 3, last: '2026-01-03', spots: [[1, 2, 2]] },
-        { chest: 'Gold Chest', realm: 'Lost Place', realmId: null, level: null, found: 1, last: '2026-01-01', spots: [[3, 4, 1]] },
+        { chest: 'Gold Chest', key: 'Gold Key', realm: 'DARK CAVE', realmId: 71, level: 40, found: 3, last: '2026-01-03', spots: [[1, 2, 2]] },
+        { chest: 'Gold Chest', key: 'Gold Key', realm: 'Lost Place', realmId: null, level: null, found: 1, last: '2026-01-01', spots: [[3, 4, 1]] },
     ]);
 });
 
@@ -117,9 +118,28 @@ test('chest map: teleport areas with their entry realms, and every realm with it
     await db.query("INSERT INTO master_realms (id, name, min_level, connected_realms) VALUES (61, 'Test Isle', NULL, ?), (62, 'No Way In', 40, '[]')", [JSON.stringify([{ realmId: 72, realmName: 'BEACH', minLevel: 40 }])]);
     await db.query("INSERT INTO realms (id, name, min_level, connections) VALUES (72, 'BEACH', 40, ?)", [JSON.stringify([{ targetRealmId: 71, targetRealmName: 'DARK CAVE' }])]);
     const { json } = await call('GET', '/api/chest-map', { cookie: await signIn('bob') });
-    assert.deepEqual(json.areas, [{ name: 'Test Isle', level: 40, entries: [72] }]);
+    assert.deepEqual(json.areas, [{ name: 'Test Isle', level: 40, entries: [72], image: null }]);
     assert.deepEqual(json.realms.filter(([id]) => id === 71 || id === 72), [[71, 'DARK CAVE', 40, []], [72, 'BEACH', 40, [71]]]);
     assert.equal((await call('GET', '/api/chest-map')).status, 401);
+});
+
+test('chest routes: checked realms and chests found, private to the account', async () => {
+    const [alice, bob] = [await signIn('alice'), await signIn('bob')];
+    const stops = [{ area: 'Isle', level: 5, path: [1, 2, 1] }, { area: 'Coast', level: 9, path: [3] }];
+    const { id } = (await call('POST', '/api/routes', { cookie: alice, body: { name: 'Normal chests', stops } })).json;
+    const visit = (realmId, found, cookie = alice) => call('PUT', `/api/routes/${id}`, { cookie, body: { realmId, found } });
+    for (const [realmId, found] of [[1, 0], [2, 1], [2, 3], [3, 1], [3, null]]) assert.equal((await visit(realmId, found)).status, 200);
+    const [{ createdAt, ...summary }] = (await call('GET', '/api/routes', { cookie: alice })).json;
+    assert.deepEqual(summary, { id, name: 'Normal chests', realms: 3, visited: 2, found: 3 });
+    assert.deepEqual((await call('GET', `/api/routes/${id}`, { cookie: alice })).json, { id, name: 'Normal chests', stops, visits: [[1, 0], [2, 3]] });
+
+    for (const [realmId, found] of [[9, 1], [1, -1], [1, 1.5], [1, '1'], ['1', 1]]) assert.equal((await visit(realmId, found)).status, 400);
+    for (const body of [{ name: '', stops }, { name: 'x', stops: [] }, { name: 'x', stops: [{ area: 'a', level: 1, path: ['1'] }] }]) assert.equal((await call('POST', '/api/routes', { cookie: alice, body })).status, 400);
+    assert.deepEqual((await call('GET', '/api/routes', { cookie: bob })).json, []);
+    assert.equal((await visit(1, 5, bob)).status, 404);
+    for (const method of ['GET', 'DELETE']) assert.equal((await call(method, `/api/routes/${id}`, { cookie: bob })).status, 404);
+    assert.equal((await call('DELETE', `/api/routes/${id}`, { cookie: alice })).status, 200);
+    assert.deepEqual((await call('GET', '/api/routes', { cookie: alice })).json, []);
 });
 
 test('guide: compact lists with stats, ranks and drops, and one entry in full', async () => {

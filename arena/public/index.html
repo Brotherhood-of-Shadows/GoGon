@@ -187,10 +187,9 @@
     <section id="builderTab" class="tab-panel">
       <div class="card">
         <h2>Build my own setup</h2>
-        <p class="muted">Add whole sets, or choose an item for each slot. A set gives its bonus once every piece is on. Max level and Hell Forge come from the Setup Optimizer tab.</p>
-        <div class="filter-bar">
-          <input type="text" id="builderSetInput" list="builderSetList" autocomplete="off" placeholder="Add a whole set: type its name" aria-label="Add a whole set" />
-          <datalist id="builderSetList"></datalist>
+        <p class="muted">Add whole sets, or choose an item for each slot. A set gives its bonus once every piece is on. Every item starts with its best craft and Hell Forge 5; change the forge in the list. Your max level comes from the Setup Optimizer tab, and so does the opponents' Hell Forge.</p>
+        <div class="button-group builder-actions">
+          <button id="builderAddSet" class="btn btn-primary">Browse sets by level or stat…</button>
           <button id="builderClear" class="btn btn-secondary">Clear all slots</button>
         </div>
         <div id="builderView"></div>
@@ -626,7 +625,19 @@
     </section>
   </main>
 
-  <dialog id="itemPicker" class="card" aria-labelledby="pickerTitle">
+  <dialog id="setPicker" class="card picker" aria-labelledby="setPickerTitle">
+    <div class="card-header-flex"><h2 id="setPickerTitle">Add a set</h2><button type="button" id="setPickerClose" class="btn btn-secondary btn-sm">Close</button></div>
+    <form id="setPickerFilters" class="filter-bar">
+      <input type="search" name="name" placeholder="Name" aria-label="Name" />
+      <input type="number" name="min" min="1" placeholder="Min level" aria-label="Min level" />
+      <input type="number" name="max" min="1" placeholder="Max level" aria-label="Max level" />
+      <select name="slot" aria-label="Has a piece for"><option value="">Any slot</option></select>
+    </form>
+    <p class="muted" role="status"><span id="setPickerCount"></span> Click a column to sort. Stats include best craft, Hell Forge 5 and the set bonus.</p>
+    <div id="setPickerTable"></div>
+  </dialog>
+
+  <dialog id="itemPicker" class="card picker" aria-labelledby="pickerTitle">
     <div class="card-header-flex"><h2 id="pickerTitle"></h2><button type="button" id="pickerClose" class="btn btn-secondary btn-sm">Close</button></div>
     <div id="pickerFilterSlot"></div>
     <p id="pickerCount" class="muted" role="status"></p>
@@ -638,6 +649,7 @@
 
   <script src="moves.js"></script>
   <script src="engine.js"></script>
+  <script src="site.js"></script>
   <script src="tracker.js"></script>
   <script src="app.js"></script>
 </body>

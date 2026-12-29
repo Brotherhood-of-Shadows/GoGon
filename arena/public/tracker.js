@@ -66,10 +66,6 @@ window.ArenaTracker = (() => {
   }
 
   function bind() {
-    byId('logoutButton').addEventListener('click', () => page.attempt(async () => {
-      await page.api('POST', 'logout');
-      window.location.reload();
-    }));
     byId('resultForm').addEventListener('submit', (event) => {
       event.preventDefault();
       page.attempt(async () => {

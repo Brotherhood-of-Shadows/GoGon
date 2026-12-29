@@ -43,11 +43,14 @@
     return Object.fromEntries(STATS.map((s) => [s, forge(item[s])]));
   }
 
-  /** A whole set: every item forged on its own, plus the set bonus, which is never crafted or forged. */
-  function calculateEffectiveSetStats(setObj, hellForgeLevel) {
+  /**
+   * A whole set: every item forged on its own, plus the set bonus, which is never crafted or forged.
+   * forgeBySlot ({ Ring: 3 }) overrides the level for single items.
+   */
+  function calculateEffectiveSetStats(setObj, hellForgeLevel, forgeBySlot = {}) {
     const totals = { ...setObj.bonus };
     for (const piece of setObj.pieces) {
-      const forged = forgeItem(piece, hellForgeLevel);
+      const forged = forgeItem(piece, forgeBySlot[piece.slot] ?? hellForgeLevel);
       for (const s of STATS) totals[s] += forged[s];
     }
     return totals;

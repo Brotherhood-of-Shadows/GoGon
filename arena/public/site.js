@@ -15,8 +15,8 @@ window.Site = (() => {
     return node;
   }
 
-  async function api(method, path) {
-    const response = await fetch(`api/${path}`, { method });
+  async function api(method, path, data) {
+    const response = await fetch(`api/${path}`, { method, headers: data ? { 'Content-Type': 'application/json' } : {}, body: data && JSON.stringify(data) });
     if (response.status === 401) { window.location.reload(); return new Promise(() => {}); } // signed out: the server now answers with the login page
     const body = await response.json();
     if (!response.ok) throw new Error(body.error);
@@ -78,10 +78,14 @@ window.Site = (() => {
     root.replaceChildren(el('div', { className: 'table-wrapper' }, el('table', { className: 'data-table' }, el('thead', {}, head), body)), more);
   }
 
+  // Name colours as in the game (styles.css, .q-*). A creature's rank is only in its name: "(Champion)", "(Dragon LE)", "(Xmas Titan)".
+  const rarityClass = (rarity) => (rarity ? `q-${rarity.replace(/ \(.*\)$/, '').toLowerCase().replaceAll(' ', '-')}` : '');
+  const creatureClass = (name) => `q-${name.match(/\((Champion|Elite|Super Elite)\)$/)?.[1].toLowerCase().replace(' ', '-') ?? (/(\(Legendary| LE|\(LE)\)$/.test(name) ? 'legendary' : /Titan\)$/.test(name) ? 'titan' : 'common')}`;
+
   document.getElementById('logoutButton')?.addEventListener('click', async () => {
     await api('POST', 'logout').catch(() => {});
     window.location.reload();
   });
 
-  return { el, get: (path) => api('GET', path), settings, sorted, between, show, table };
+  return { el, get: (path) => api('GET', path), send: api, rarityClass, creatureClass, settings, sorted, between, show, table };
 })();

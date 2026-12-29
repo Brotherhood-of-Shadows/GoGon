@@ -58,9 +58,9 @@ const RELATIONS = Object.freeze({
     realmRelics: { kind: 'relic', cols: 'id, name', from: 'relics', where: 'realm_id = ?', order: 'name' },
     realmQuests: { kind: 'quest', cols: 'id, name, min_level', from: 'quests', where: 'realm_id = ?', order: 'name' },
     creatureRealms: { kind: 'realm', cols: 'r.id, r.name', from: 'realm_creatures rc JOIN realms r ON r.id = rc.realm_id', where: 'rc.creature_id = ?', order: 'r.id' },
-    creatureDrops: { kind: 'item', cols: 'i.id, i.name', from: 'creature_drops cd JOIN items i ON i.id = cd.item_id', where: 'cd.creature_id = ?', order: 'i.id' },
+    creatureDrops: { kind: 'item', cols: 'i.id, i.name, i.rarity', from: 'creature_drops cd JOIN items i ON i.id = cd.item_id', where: 'cd.creature_id = ?', order: 'i.id' },
     itemDroppedBy: { kind: 'creature', cols: 'c.id, c.name', from: 'creature_drops cd JOIN creatures c ON c.id = cd.creature_id', where: 'cd.item_id = ?', order: 'c.id' },
-    itemSetPieces: { kind: 'item', cols: 'id, name', from: 'items', where: 'setId = ? AND id <> ?', order: 'id' },
+    itemSetPieces: { kind: 'item', cols: 'id, name, rarity', from: 'items', where: 'setId = ? AND id <> ?', order: 'id' },
     masterRealmRealms: { kind: 'realm', cols: 'id, name, min_level', from: 'realms', where: 'master_realm_id = ?', order: 'min_level, id' },
 });
 
@@ -315,7 +315,7 @@ export function createCatalogReader({ db }) {
     async function relation(name, params) {
         const { total, rows } = await relatedRows(db, name, params, MAX_RELATED);
         const kind = RELATIONS[name].kind;
-        return { kind, total, entries: rows.map(row => entry(kind, row.id, row.name, row.min_level === undefined ? {} : { minLevel: int(row.min_level) })) };
+        return { kind, total, entries: rows.map(row => entry(kind, row.id, row.name, row.min_level === undefined ? {} : { minLevel: int(row.min_level) })).map((related, i) => (rows[i].rarity ? { ...related, rarity: rows[i].rarity } : related)) };
     }
 
     // A related list taken from a JSON column: IDs present in `table` open their card; others are

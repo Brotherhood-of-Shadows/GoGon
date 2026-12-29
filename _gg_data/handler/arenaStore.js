@@ -8,6 +8,7 @@ import { SLOTS } from '../../arena/catalog.mjs';
 
 export const SESSION_MS = 14 * 24 * 3600_000;
 export const MAX_SETUPS = 300;
+const MAX_ROUTES = 200;
 export const OUTCOMES = Object.freeze(['pending', 'win', 'loss']);
 const USERNAME = /^[a-z0-9_-]{3,32}$/;
 
@@ -148,6 +149,39 @@ export function createArenaStore(db, { now = Date.now } = {}) {
         async deleteResult(accountId, id) {
             const { affectedRows } = await db.query('DELETE FROM arena_results WHERE account_id = ? AND id = ?', [accountId, id]);
             if (!affectedRows) throw new ArenaError('missing', 'Entry not found.');
+        },
+
+        // --- Chest routes: stops are [{ area, level, path: [realm id] }]; visits are the realms checked, with the chests found there ---
+        async routes(accountId) {
+            return (await db.query(`SELECT r.id, r.name, r.realms, r.created_at, COUNT(v.realm_id) AS visited, COALESCE(SUM(v.found), 0) AS found
+                FROM chest_routes r LEFT JOIN chest_route_visits v ON v.route_id = r.id WHERE r.account_id = ?
+                GROUP BY r.id, r.name, r.realms, r.created_at ORDER BY r.id DESC`, [accountId]))
+                .map(r => ({ id: Number(r.id), name: r.name, realms: Number(r.realms), createdAt: r.created_at, visited: Number(r.visited), found: Number(r.found) }));
+        },
+        async route(accountId, id) {
+            const [row] = await db.query('SELECT id, name, stops FROM chest_routes WHERE account_id = ? AND id = ?', [accountId, id]);
+            if (!row) throw new ArenaError('missing', 'Route not found.');
+            const visits = await db.query('SELECT realm_id, found FROM chest_route_visits WHERE route_id = ?', [id]);
+            return { id: Number(row.id), name: row.name, stops: JSON.parse(row.stops), visits: visits.map(v => [Number(v.realm_id), Number(v.found)]) };
+        },
+        async addRoute(accountId, { name, stops }) {
+            // shortcut: two starts at the same moment can pass the limit by one; lock the account row if that ever matters.
+            const [{ n }] = await db.query('SELECT COUNT(*) AS n FROM chest_routes WHERE account_id = ?', [accountId]);
+            if (Number(n) >= MAX_ROUTES) throw new ArenaError('conflict', `You can keep at most ${MAX_ROUTES} routes. Delete some first.`);
+            const realms = new Set(stops.flatMap(stop => stop.path)).size;
+            const { insertId } = await db.query('INSERT INTO chest_routes (account_id, name, realms, stops, created_at) VALUES (?, ?, ?, ?, ?)', [accountId, name, realms, JSON.stringify(stops), iso()]);
+            return { id: Number(insertId) };
+        },
+        /** Checks a realm of a route with the chests found there; found null unchecks it. */
+        async visitRealm(accountId, id, realmId, found) {
+            const { stops } = await this.route(accountId, id);
+            if (!stops.some(stop => stop.path.includes(realmId))) throw new ArenaError('invalid', 'That realm is not on this route.');
+            if (found === null) await db.query('DELETE FROM chest_route_visits WHERE route_id = ? AND realm_id = ?', [id, realmId]);
+            else await db.query('INSERT INTO chest_route_visits (route_id, realm_id, found) VALUES (?, ?, ?) AS new ON DUPLICATE KEY UPDATE found = new.found', [id, realmId, found]);
+        },
+        async deleteRoute(accountId, id) {
+            const { affectedRows } = await db.query('DELETE FROM chest_routes WHERE account_id = ? AND id = ?', [accountId, id]);
+            if (!affectedRows) throw new ArenaError('missing', 'Route not found.');
         },
 
         /** Every registered account with its totals, for the master user. */

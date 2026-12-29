@@ -29,7 +29,7 @@ const asset = (name, type) => ({ body: fs.readFileSync(new URL(`./public/${name}
 const PAGES = { '/': asset('home.html', 'text/html'), '/arena': asset('index.html', 'text/html'), '/chests': asset('chests.html', 'text/html'), '/guide': asset('guide.html', 'text/html') };
 const LOGIN_PAGE = asset('login.html', 'text/html');
 const PUBLIC_ASSETS = { '/login.js': asset('login.js', 'text/javascript'), '/styles.css': asset('styles.css', 'text/css') };
-const APP_ASSETS = Object.fromEntries(['mode.js', 'moves.js', 'engine.js', 'app.js', 'tracker.js', 'site.js', 'route.js', 'chests.js', 'guide.js'].map(name => [`/${name}`, asset(name, 'text/javascript')]));
+const APP_ASSETS = Object.fromEntries(['mode.js', 'moves.js', 'engine.js', 'app.js', 'tracker.js', 'site.js', 'route.js', 'chest-route.js', 'chests.js', 'guide.js'].map(name => [`/${name}`, asset(name, 'text/javascript')]));
 
 const HEADERS = Object.freeze({
     // The page sets widths and spacing through style attributes; scripts stay limited to these files.
@@ -61,6 +61,19 @@ function setupOf(value) {
     if (!isObject(value.data) || Buffer.byteLength(JSON.stringify(value.data)) > MAX_SETUP_DATA) throw new HttpError(400, 'Invalid setup.');
     return { name, arena: value.arena, data: value.data };
 }
+
+function routeOf({ name, stops }) {
+    const label = typeof name === 'string' ? name.trim() : '';
+    if (!label || label.length > 100) throw new HttpError(400, 'A route needs a name of at most 100 characters.');
+    const valid = stop => typeof stop?.area === 'string' && stop.area.length <= 191 && Number.isSafeInteger(stop.level)
+        && Array.isArray(stop.path) && stop.path.length > 0 && stop.path.length <= 50 && stop.path.every(id => Number.isSafeInteger(id) && id > 0);
+    if (!Array.isArray(stops) || !stops.length || stops.length > 5000 || !stops.every(valid)) throw new HttpError(400, 'Invalid route.');
+    return { name: label, stops: stops.map(({ area, level, path }) => ({ area, level, path })) };
+}
+const foundOf = value => {
+    if (value !== null && !(Number.isSafeInteger(value) && value >= 0 && value <= 999)) throw new HttpError(400, 'Chests found must be a whole number up to 999.');
+    return value;
+};
 
 async function readJson(req) {
     if ((req.headers['content-type'] ?? '').split(';')[0].trim() !== 'application/json') throw new HttpError(415, 'Send JSON.');
@@ -173,6 +186,17 @@ export function createArenaServer({ store, db, url, masterDiscordId = '', now = 
                 return send(res, 200, { ok: true });
             case 'DELETE /api/results/:id':
                 await store.deleteResult(account.id, id);
+                return send(res, 200, { ok: true });
+            case 'GET /api/routes': return send(res, 200, await store.routes(account.id));
+            case 'POST /api/routes': return send(res, 201, await store.addRoute(account.id, routeOf(await readJson(req))));
+            case 'GET /api/routes/:id': return send(res, 200, await store.route(account.id, id));
+            case 'PUT /api/routes/:id': {
+                const body = await readJson(req);
+                await store.visitRealm(account.id, id, positiveId(body.realmId, 'The realm'), foundOf(body.found));
+                return send(res, 200, { ok: true });
+            }
+            case 'DELETE /api/routes/:id':
+                await store.deleteRoute(account.id, id);
                 return send(res, 200, { ok: true });
             case 'GET /api/accounts':
             case 'GET /api/accounts/:id':

@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  const { el, between, settings, show, table } = window.Site;
+  const { creatureClass, el, between, rarityClass, settings, show, table } = window.Site;
   const KEY = 'gogon_guide';
   const KINDS = { creature: 'Creatures', item: 'Items', realm: 'Realms', master_realm: 'Master realms', relic: 'Relics', quest: 'Quests', shop: 'Shops' };
   // Positions in an index entry (catalogReader.js index()).
@@ -12,6 +12,8 @@
   const saved = settings.load(KEY);
   const view = { kind: Object.hasOwn(KINDS, saved.kind) ? saved.kind : 'creature', kinds: saved.kinds ?? {} };
   const stateOf = (kind) => (view.kinds[kind] ??= { sort: kind === 'creature' ? 'XP' : 'level', descending: true, filters: {} });
+
+  const colorOf = (kind, name, rarity) => (kind === 'creature' ? creatureClass(name) : kind === 'item' ? rarityClass(rarity) : '');
 
   function load(kind) {
     if (!lists.has(kind)) {
@@ -27,7 +29,7 @@
     const numbers = list.numbers.map((label, i) => ({ key: label, label, value: (entry) => entry[NUMBERS][i] }));
     if (sort !== 'name' && sort !== 'level' && sort !== list.related && ![...list.groups, ...list.numbers].includes(sort)) numbers.unshift({ key: sort, label: sort, value: (entry) => entry[EXTRA][sort] });
     const columns = [
-      { key: 'name', label: 'Name', text: true, value: (entry) => entry[NAME], cell: (entry) => el('button', { type: 'button', className: 'link-button', onclick: () => openCard(list.kind, entry[ID]) }, entry[NAME]) },
+      { key: 'name', label: 'Name', text: true, value: (entry) => entry[NAME], cell: (entry) => el('button', { type: 'button', className: `link-button ${colorOf(list.kind, entry[NAME], entry[GROUPS][list.groups.indexOf('Rarity')])}`, onclick: () => openCard(list.kind, entry[ID]) }, entry[NAME]) },
       { key: 'level', label: 'Level', value: (entry) => entry[LEVEL] },
       ...numbers.filter(({ key }) => key === sort || filters.allStats),
       ...list.groups.map((label, i) => ({ key: label, label, text: true, value: (entry) => entry[GROUPS][i] })),
@@ -135,7 +137,7 @@
   const RELATIONS = { droppedBy: 'Dropped by', setPieces: 'Other pieces of the set', drops: 'Drops', realms: 'Realms', creatures: 'Creatures', relics: 'Relics', quests: 'Quests', stairways: 'Stairways', items: 'Sells' };
   const has = (value) => value !== null && value !== undefined && value !== '';
   const amount = (value) => (typeof value === 'object' ? (value.min === value.max ? show(value.max) : `${show(value.min)}–${show(value.max)}`) : show(value));
-  const link = (entry) => (entry.known ? el('button', { type: 'button', className: 'link-button', onclick: () => openCard(entry.kind, entry.id) }, entry.name) : entry.name);
+  const link = (entry) => (entry.known ? el('button', { type: 'button', className: `link-button ${colorOf(entry.kind, entry.name, entry.rarity)}`, onclick: () => openCard(entry.kind, entry.id) }, entry.name) : entry.name);
   const block = (title, ...content) => el('section', {}, el('h3', {}, title), content);
   const listOf = (title, values) => (values?.length ? block(title, el('ul', {}, values.map((value) => el('li', {}, value)))) : null);
   function facts(title, pairs) {
@@ -145,10 +147,10 @@
 
   function renderCard(card) {
     return [
-      el('div', { className: 'card-header-flex' }, el('h2', {}, card.name), el('button', { type: 'button', className: 'btn btn-secondary btn-sm', onclick: () => byId('details').close() }, 'Close')),
+      el('div', { className: 'card-header-flex' }, el('h2', { className: colorOf(card.kind, card.name, card.rarity) }, card.name), el('button', { type: 'button', className: 'btn btn-secondary btn-sm', onclick: () => byId('details').close() }, 'Close')),
       card.imageUrl ? el('img', { src: card.imageUrl, alt: '', referrerPolicy: 'no-referrer' }) : null,
       card.completeness === 'incomplete' ? el('p', { className: 'text-warn' }, 'GoGon has not collected everything about this entry yet.') : null,
-      facts('About', [['Type', card.type], ['Class', card.class], ['Rarity', card.rarity], ['Level', has(card.level) ? show(card.level) : null], ['Minimum level', has(card.minLevel) ? show(card.minLevel) : null],
+      facts('About', [['Type', card.type], ['Class', card.class], ['Rarity', card.rarity && el('span', { className: rarityClass(card.rarity) }, card.rarity)], ['Level', has(card.level) ? show(card.level) : null], ['Minimum level', has(card.minLevel) ? show(card.minLevel) : null],
         ['Realm', card.realm && link(card.realm)], ['Master realm', card.masterRealm && link(card.masterRealm)], ['Location', card.location], ['Prerequisites', card.prerequisites], ['Set', card.set?.name],
         ['XP reward', has(card.rewards?.xp) ? show(card.rewards.xp) : null], ['Gold reward', has(card.rewards?.gold) ? show(card.rewards.gold) : null]]),
       facts('Stats', Object.entries(card.stats ?? {}).map(([key, value]) => [STATS[key] ?? key, amount(value)])),

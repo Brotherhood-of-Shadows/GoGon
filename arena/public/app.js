@@ -20,6 +20,8 @@
   const RANGE_INPUTS = ['minEquipLevelInput', 'maxEquipLevelInput', 'explorerMinLevelInput', 'explorerMaxLevelInput'];
   const RESULTS_KEY = `fallensword_arena_results_v1_${ARENA}`; // raise the version when engine.js calculates differently
   const MATCHUP_TRIALS = 300;
+  const MAX_FORGE = 5;
+  const { between, el, rarityClass, table } = window.Site;
   const STAT_LABELS = { att: 'Att', def: 'Def', arm: 'Arm', dam: 'Dam', hp: 'HP' };
   const CANCELLED = new Error('A newer calculation replaced this one');
 
@@ -48,7 +50,7 @@
   let currentMeta = null; // { opponents: [{ setup, share, name }], bestCounter }
   let latestRun = 0;
   let storedResults = loadFromStorage(RESULTS_KEY, []); // [key, value], last used first: a refresh or known rules calculate nothing
-  const equipped = new Map(); // Build My Own: slot -> item
+  const equipped = new Map(); // Build My Own: slot -> { item, forge }
   let builderMoves = WITH_MOVES ? new Array(10).fill(MOVE.BASIC) : null;
   const buildsCache = new Map(); // gear rules -> builds
   let latestGeneratedLobbies = [];
@@ -176,10 +178,12 @@
       maxLevel: clampNumber(raw.rulesSnapshot?.maxLevel, 1, 10000, Math.max(1, ...sets.map((s) => s.level))),
       hellForgeLevel: Math.floor(clampNumber(raw.rulesSnapshot?.hellForgeLevel, 0, 5, 5)),
     };
+    // Hell Forge of single items, when it differs from rulesSnapshot
+    const forgeBySlot = Object.fromEntries(dataset.slots.map((slot) => [slot, raw.forgeBySlot?.[slot]]).filter(([, level]) => Number.isInteger(level) && level >= 0 && level <= MAX_FORGE));
     const customItemsBySlot = {};
     for (const slotName of openSlots) {
       const item = normalizeItem(raw.customItemsBySlot?.[slotName]);
-      if (item && item.slot === slotName) customItemsBySlot[slotName] = plusOneStats(item, rulesSnapshot.hellForgeLevel);
+      if (item && item.slot === slotName) customItemsBySlot[slotName] = plusOneStats(item, forgeBySlot[slotName] ?? rulesSnapshot.hellForgeLevel);
     }
     if (sets.length === 0 && Object.keys(customItemsBySlot).length === 0) return null;
     return {
@@ -193,8 +197,9 @@
       openSlots,
       isBisPlusOne: openSlots.length === 1,
       customItemsBySlot,
+      forgeBySlot,
       sets,
-      totals: sumSetupStats(sets, rulesSnapshot.hellForgeLevel, customItemsBySlot),
+      totals: sumSetupStats(sets, rulesSnapshot.hellForgeLevel, customItemsBySlot, forgeBySlot),
       rulesSnapshot,
       predicted: clampNumber(raw.predicted, 0, 100, null),
     };
@@ -228,10 +233,10 @@
     return { entries, skippedText: skipped > 0 ? ` (${skipped} invalid skipped)` : '' };
   }
 
-  function sumSetupStats(setsList, hellForgeLevel, customItemsBySlot) {
+  function sumSetupStats(setsList, hellForgeLevel, customItemsBySlot, forgeBySlot) {
     const totals = setsList.reduce(
       (acc, setObj) => {
-        const eff = calculateEffectiveSetStats(setObj, hellForgeLevel);
+        const eff = calculateEffectiveSetStats(setObj, hellForgeLevel, forgeBySlot);
         acc.att += eff.att;
         acc.def += eff.def;
         acc.arm += eff.arm;
@@ -481,6 +486,17 @@
     return filled + (empty.length > 0 ? ` (empty: ${empty.join(', ')})` : '');
   }
 
+  /** "HF5", or "HF5 (Ring 3, Rune 0)" when single items differ. */
+  function forgeText({ rulesSnapshot, forgeBySlot }) {
+    const levels = Object.entries(forgeBySlot);
+    const main = levels.length > 0 ? Math.max(...levels.map(([, level]) => level)) : rulesSnapshot.hellForgeLevel;
+    const others = levels.filter(([, level]) => level !== main).map(([slot, level]) => `${slot} ${level}`);
+    return `HF${main}${others.length > 0 ? ` (${others.join(', ')})` : ''}`;
+  }
+
+  /** An item or set name in its rarity's colour. */
+  const nameHtml = ({ name, rarity }) => `<strong class="${escapeHtml(rarityClass(rarity))}">${escapeHtml(name)}</strong>`;
+
   function formatMoves(moves) {
     return moves.map((id) => movesById.get(id).name).join(', ');
   }
@@ -539,7 +555,7 @@
       <tr>
         <td><strong>${escapeHtml(name)}</strong></td>
         <td>${(share * 100).toFixed(0)}%</td>
-        <td>${setup.sets.map((s) => `${escapeHtml(s.name)} (${s.level})`).join(' + ')}${escapeHtml(plusOneText(setup))}
+        <td>${setup.sets.map((s) => `${nameHtml(s)} (${s.level})`).join(' + ')}${escapeHtml(plusOneText(setup))}
           ${setup.moves ? `<div class="muted">Moves: ${escapeHtml(formatMoves(setup.moves))}</div>` : ''}</td>
         ${STATS.map((s) => `<td>${formatNumber(setup.totals[s])}</td>`).join('')}
         <td><button class="btn btn-secondary btn-sm save-meta-btn" data-meta-index="${i}">Save</button></td>
@@ -559,7 +575,7 @@
   }
 
   /** What is stored of a setup: totals are always worked out again by normalizeSetup(). */
-  const setupData = (s) => ({ sets: s.sets.map(({ name }) => ({ name })), customItemsBySlot: s.customItemsBySlot, moves: s.moves, rulesSnapshot: s.rulesSnapshot });
+  const setupData = (s) => ({ sets: s.sets.map(({ name }) => ({ name })), customItemsBySlot: s.customItemsBySlot, forgeBySlot: s.forgeBySlot, moves: s.moves, rulesSnapshot: s.rulesSnapshot });
 
   /** Stores setups in the account; the server numbers them. */
   async function saveSetups(setups) {
@@ -612,7 +628,7 @@
       const shown = applyFilters('picker', entries);
       document.getElementById('pickerCount').textContent = `${formatNumber(shown.length)} items${shown.length > 100 ? ', first 100 shown' : ''}. Stats include perfect craft and Hell Forge ${hellForgeLevel}.`;
       document.getElementById('pickerBody').innerHTML = shown.slice(0, 100).map((it) => `
-        <tr><td>${it.level}</td><td><strong>${escapeHtml(it.name)}</strong></td><td>${escapeHtml(it.rarity)}</td>
+        <tr><td>${it.level}</td><td>${nameHtml(it)}</td><td>${escapeHtml(it.rarity)}</td>
           ${STATS.map((s) => `<td>${formatNumber(it[s])}</td>`).join('')}
           <td><button type="button" class="btn btn-primary btn-sm" data-pick="${escapeHtml(it.id)}">Choose</button></td></tr>`).join('');
     };
@@ -829,7 +845,7 @@
         return `
           <tr>
             <td>${s.level}</td>
-            <td><strong>${escapeHtml(s.name)}</strong></td>
+            <td>${nameHtml(s)}</td>
             <td>${escapeHtml(s.rarity)}</td>
             <td>${escapeHtml(s.slots.join(', '))}</td>
             <td>${formatNumber(eff.att)}</td>
@@ -847,7 +863,7 @@
         return `
           <tr class="plus-one-row">
             <td>${item.level || '+1'}</td>
-            <td><strong>${escapeHtml(item.name || `Custom +1 ${slotName}`)}</strong></td>
+            <td>${nameHtml({ name: item.name || `Custom +1 ${slotName}`, rarity: item.rarity })}</td>
             <td>+1 Item</td>
             <td>${escapeHtml(slotName)}</td>
             <td>${formatNumber(item.att)}</td>
@@ -938,35 +954,61 @@
   }
 
   // --- Build My Own ---
-  function equipSet(name) {
-    const set = setsByName.get(nameKey(name));
-    if (!set) return showToast(`No set is called "${name}".`);
-    for (const piece of set.pieces) equipped.set(piece.slot, plusOneStats({ id: `catalog_${piece.id}` }, 0));
-    document.getElementById('builderSetInput').value = '';
-    renderBuilder();
+  const equip = (slot, item) => equipped.set(slot, { item, forge: MAX_FORGE });
+
+  /** Every set with sortable stats; adding one replaces what is in its slots. */
+  function openSetPicker() {
+    const form = document.getElementById('setPickerFilters');
+    const total = (s) => STATS.reduce((sum, stat) => sum + s.stats[stat], 0);
+    const sets = dataset.sets.map((s) => ({ ...s, stats: calculateEffectiveSetStats(s, MAX_FORGE) }));
+    const add = (set) => {
+      for (const piece of set.pieces) equip(piece.slot, plusOneStats({ id: `catalog_${piece.id}` }, 0));
+      document.getElementById('setPicker').close();
+      renderBuilder();
+    };
+    const columns = [
+      { key: 'level', label: 'Level', value: (s) => s.level },
+      { key: 'name', label: 'Set', text: true, value: (s) => s.name, cell: (s) => el('strong', { className: rarityClass(s.rarity) }, s.name) },
+      { key: 'slots', label: 'Pieces', value: (s) => s.items, cell: (s) => s.slots.join(', ') },
+      ...STATS.map((stat) => ({ key: stat, label: STAT_LABELS[stat], value: (s) => s.stats[stat] })),
+      { key: 'total', label: 'Total', value: total },
+      { key: 'each', label: 'Total per piece', value: (s) => Math.round(total(s) / s.items) },
+      { key: 'add', label: '', value: () => null, cell: (s) => el('button', { type: 'button', className: 'btn btn-primary btn-sm', 'aria-label': `Add ${s.name}`, onclick: () => add(s) }, 'Add') },
+    ];
+    const state = { sort: 'level', descending: true };
+    const render = () => {
+      const { name, min, max, slot } = Object.fromEntries(new FormData(form));
+      const rows = sets.filter((s) => s.name.toLowerCase().includes(name.trim().toLowerCase()) && between(s.level, min, max) && (!slot || s.slots.includes(slot)));
+      document.getElementById('setPickerCount').textContent = `${formatNumber(rows.length)} sets.`;
+      table(document.getElementById('setPickerTable'), { columns, rows, state, onSort: render });
+    };
+    form.elements.max.value = readRulesFromForm().maxLevel ?? '';
+    form.oninput = render;
+    render();
+    document.getElementById('setPicker').showModal();
   }
 
   /** The equipped items as a setup, with its win chances once the opponents for these rules are known; null when empty. */
   function builtSetup({ maxLevel, hellForgeLevel }) {
-    const sets = completeSets(dataset.sets, new Set([...equipped.values()].filter((it) => itemsById.has(it.id)).map((it) => itemsById.get(it.id).id)));
+    const worn = [...equipped.values()].map(({ item }) => item);
+    const sets = completeSets(dataset.sets, new Set(worn.filter((it) => itemsById.has(it.id)).map((it) => itemsById.get(it.id).id)));
     const inSet = new Set(sets.flatMap((s) => s.slots));
     const setup = normalizeSetup({ name: 'My build', sets, moves: builderMoves, rulesSnapshot: { maxLevel, hellForgeLevel },
-      customItemsBySlot: Object.fromEntries([...equipped].filter(([slot]) => !inSet.has(slot))) });
+      forgeBySlot: Object.fromEntries([...equipped].filter(([, { item }]) => itemsById.has(item.id)).map(([slot, { forge }]) => [slot, forge])),
+      customItemsBySlot: Object.fromEntries([...equipped].filter(([slot]) => !inSet.has(slot)).map(([slot, { item }]) => [slot, item])) });
     const metaRules = currentMeta?.opponents[0].setup.rulesSnapshot;
-    const ready = metaRules?.maxLevel === maxLevel && metaRules.hellForgeLevel === hellForgeLevel && [...equipped.values()].every((it) => it.level <= maxLevel);
+    const ready = metaRules?.maxLevel === maxLevel && metaRules.hellForgeLevel === hellForgeLevel && worn.every((it) => it.level <= maxLevel);
     return setup && ready ? { ...setup, matchups: computeMatchups(setup, currentMeta.opponents, getArena()) } : setup;
   }
 
   function renderBuilder() {
     const rules = readRulesFromForm();
     const setup = builtSetup(rules);
-    const tooHigh = [...equipped.values()].filter((it) => it.level > (rules.maxLevel ?? Infinity));
+    const tooHigh = [...equipped.values()].map(({ item }) => item).filter((it) => it.level > (rules.maxLevel ?? Infinity));
     const status = !setup ? 'Nothing equipped yet.'
       : rules.maxLevel === null ? 'Enter your max equip level in the Setup Optimizer tab to see win chances.'
         : tooHigh.length > 0 ? `Above your max level ${rules.maxLevel}: ${tooHigh.map((it) => `${it.name} (${it.level})`).join(', ')}.`
           : setup.matchups ? `Wins ${averageWinPct(setup).toFixed(0)}% overall against the strongest level ${rules.maxLevel} opponents` : 'Calculating the strongest opponents…';
-    document.getElementById('builderSetList').innerHTML = dataset.sets.filter((s) => s.level <= (rules.maxLevel ?? Infinity))
-      .map((s) => `<option value="${escapeHtml(s.name)}">Level ${s.level}, ${escapeHtml(s.slots.join(', '))}</option>`).join('');
     document.getElementById('builderView').innerHTML = `
       <div class="setup-card-top">
         <strong role="status">${escapeHtml(status)}</strong>
@@ -976,10 +1018,12 @@
       ${setup?.matchups ? renderMatchups(setup) : ''}
       ${renderMoveEditor({ moves: builderMoves }, 0)}
       <div class="table-wrapper"><table class="data-table">
-        <thead><tr><th>Slot</th><th>Lvl</th><th>Item</th>${STATS.map((s) => `<th>${STAT_LABELS[s]}</th>`).join('')}<th></th></tr></thead>
+        <thead><tr><th>Slot</th><th>Lvl</th><th>Item</th><th>Hell Forge</th>${STATS.map((s) => `<th>${STAT_LABELS[s]}</th>`).join('')}<th></th></tr></thead>
         <tbody>${dataset.slots.map((slot) => {
-          const item = equipped.has(slot) ? plusOneStats(equipped.get(slot), rules.hellForgeLevel) : null;
-          return `<tr><td><span class="slot-pill">${slot}</span></td><td>${item?.level ?? ''}</td><td><strong>${escapeHtml(item?.name ?? 'Empty')}</strong></td>
+          const { item: base, forge } = equipped.get(slot) ?? {};
+          const item = base ? plusOneStats(base, forge) : null;
+          return `<tr><td><span class="slot-pill">${slot}</span></td><td>${item?.level ?? ''}</td><td>${item ? nameHtml(item) : '<span class="muted">Empty</span>'}</td>
+            <td>${!item ? '' : !itemsById.has(item.id) ? '<span class="muted">Included</span>' : `<select data-builder-forge="${slot}" aria-label="Hell Forge of ${slot}">${Array.from({ length: MAX_FORGE + 1 }, (_, level) => `<option ${level === forge ? 'selected' : ''}>${level}</option>`).join('')}</select>`}</td>
             ${STATS.map((s) => `<td>${item ? formatNumber(item[s]) : ''}</td>`).join('')}
             <td><button class="btn btn-secondary btn-sm" data-builder-pick="${slot}" aria-label="Choose ${slot}">Choose…</button>
               ${item ? `<button class="btn btn-secondary btn-sm" data-builder-remove="${slot}" aria-label="Remove ${slot}">Remove</button>` : ''}</td></tr>`;
@@ -1004,7 +1048,7 @@
         <tr>
           <td><span class="slot-pill">${escapeHtml(item.slot)}</span></td>
           <td>${item.level}</td>
-          <td><strong>${escapeHtml(item.name)}</strong></td>
+          <td>${nameHtml(item)}</td>
           <td>${formatNumber(item.att)}</td>
           <td>${formatNumber(item.def)}</td>
           <td>${formatNumber(item.arm)}</td>
@@ -1044,7 +1088,7 @@
             <div class="setup-card-top">
               <div>
                 <strong>#${item.number} ${escapeHtml(item.name)}</strong>
-                <div class="muted">Max Lvl ${item.rulesSnapshot?.maxLevel ?? '?'} | HF${item.rulesSnapshot?.hellForgeLevel ?? 0} | ${item.slotsUsed + customItems.length}/9 slots${bisTag}</div>
+                <div class="muted">Max Lvl ${item.rulesSnapshot?.maxLevel ?? '?'} | ${forgeText(item)} | ${item.slotsUsed + customItems.length}/9 slots${bisTag}</div>
               </div>
               <button class="btn btn-danger btn-sm delete-saved-btn" data-saved-index="${idx}">Delete</button>
             </div>
@@ -1056,7 +1100,7 @@
               <div class="stat-box hp"><span class="label">HP</span><span class="val">${formatNumber(item.totals.hp)}</span></div>
               <div class="stat-box"><span class="label">Total</span><span class="val">${formatNumber(item.totals.total)}</span></div>
             </div>
-            <div class="muted">${item.sets.map((s) => `${escapeHtml(s.name)} (Lvl ${s.level})`).join(' + ')}${escapeHtml(customText)}</div>
+            <div class="muted">${item.sets.map((s) => `${nameHtml(s)} (Lvl ${s.level})`).join(' + ')}${escapeHtml(customText)}</div>
             ${item.moves ? `<div class="muted">Moves: ${escapeHtml(formatMoves(item.moves))}</div>` : ''}
           </article>
         `;
@@ -1443,7 +1487,7 @@
       return `
         <tr>
           <td>${s.level}</td>
-          <td><strong>${escapeHtml(s.name)}</strong></td>
+          <td>${nameHtml(s)}</td>
           <td>${escapeHtml(s.rarity)}</td>
           <td>${escapeHtml(s.slots.join(', '))}</td>
           <td>${formatNumber(s.att)}</td>
@@ -1636,13 +1680,19 @@
     });
 
     // Build My Own
-    const setInput = document.getElementById('builderSetInput');
-    setInput.addEventListener('change', () => { if (setInput.value.trim()) equipSet(setInput.value); });
-    // Picking from the list adds the set at once; typing waits for Enter, because one name can start another
-    setInput.addEventListener('input', (e) => { if (!e.inputType || e.inputType === 'insertReplacementText') equipSet(setInput.value); });
+    document.getElementById('builderAddSet').addEventListener('click', openSetPicker);
+    document.getElementById('setPickerClose').addEventListener('click', () => document.getElementById('setPicker').close());
+    document.getElementById('setPickerFilters').addEventListener('submit', (e) => e.preventDefault());
     document.getElementById('builderClear').addEventListener('click', () => { equipped.clear(); renderBuilder(); });
     const builderView = document.getElementById('builderView');
     builderView.addEventListener('change', (e) => {
+      const { builderForge } = e.target.dataset;
+      if (builderForge) {
+        equipped.get(builderForge).forge = Number(e.target.value);
+        renderBuilder();
+        builderView.querySelector(`[data-builder-forge="${builderForge}"]`).focus(); // the list was drawn again
+        return;
+      }
       const moves = builderMoves.slice();
       moves[Number(e.target.dataset.moveSlot)] = e.target.value;
       if (normalizeMoves(moves)) builderMoves = moves; else showToast('Each move can be used at most 3 times.');
@@ -1652,7 +1702,7 @@
       const { builderPick, builderRemove, builderSave } = e.target.dataset;
       const rules = readRulesFromForm();
       if (builderPick) {
-        openItemPicker(builderPick, rules.maxLevel ?? 10000, rules.hellForgeLevel, (item) => { equipped.set(builderPick, item); renderBuilder(); });
+        openItemPicker(builderPick, rules.maxLevel ?? 10000, MAX_FORGE, (item) => { equip(builderPick, item); renderBuilder(); });
       } else if (builderRemove) {
         equipped.delete(builderRemove);
         renderBuilder();
@@ -1886,6 +1936,7 @@
     notice.textContent = `${formatNumber(dataset.unverified)} items, and the sets they belong to, are left out because GoGon has not read their Defense and Damage from the Guide yet.`;
     notice.classList.remove('hidden');
   }
+  document.querySelector('#setPickerFilters [name=slot]').insertAdjacentHTML('beforeend', dataset.slots.map((slot) => `<option>${slot}</option>`).join(''));
   document.getElementById('savedFilterSlot').innerHTML = filterBar('saved');
   document.getElementById('myItemsFilterSlot').innerHTML = filterBar('myItems', { slot: true });
   loadFromStorage(RANGES_KEY, []).forEach((value, i) => { document.getElementById(RANGE_INPUTS[i]).value = value; });

@@ -18,6 +18,8 @@ test('Hell Forge: exact floor, minimum bonus, negative stats untouched, never on
   assert.deepEqual(E.forgeItem(stats(0, 530, 0, 0, 530), 5), stats(0, 583, 0, 0, 583));
   assert.deepEqual(E.forgeItem(stats(100, -15), 5), stats(150, -15));
   assert.deepEqual(E.calculateEffectiveSetStats({ pieces: [stats(1000), stats(0, 1000)], bonus: stats(500) }, 5), stats(1600, 1100));
+  const pair = { pieces: [{ slot: 'Ring', ...stats(1000) }, { slot: 'Rune', ...stats(0, 1000) }], bonus: stats() };
+  assert.deepEqual(E.calculateEffectiveSetStats(pair, 5, { Ring: 0 }), stats(1000, 1100));
 });
 
 test('a set counts as worn only with every piece on', () => {
