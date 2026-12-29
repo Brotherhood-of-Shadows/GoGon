@@ -105,26 +105,24 @@
       : forged[s] + share(forged[s] - item[s], 0.5 * levelOf(levels, 'Epic Forge')) + share(item.craft?.[s] ?? 0, 0.5 * levelOf(levels, 'Epic Craft')) + share(forged[s], pct)]));
   }
 
-  /** The stats a profile shows. gear: { totals, bonus, eliteBonus, sets, allSet, complete, close, epic, common }, where totals hold bonus (all set bonuses) and that holds eliteBonus (of Super Elite sets); naked: the player's stats without gear or buffs; guild: from guildBonus(). Points from structures come first, then the relics' %, then the structures' %, then the achievements' %, each rounded up: exact on two real profiles without gear buffs. */
+  /** The stats a profile shows. gear: { totals, bonus, eliteBonus, sets, allSet, complete, close, epic, common }, where totals hold bonus (all set bonuses) and that holds eliteBonus (of Super Elite sets); naked: the player's stats without gear or buffs; guild: from guildBonus(). The order and the rounding are exact on eight real profiles (Rage, Keen Edge, Coordinated Attack, Epic Forge, or no buffs); other buffs are assumed to work like those. */
   function profileStats(gear, naked, levels, guild = guildBonus({})) {
     const of = (name) => levelOf(levels, name);
-    const base = (s) => naked[s] + share(naked[s], BASE.reduce((sum, [name, per, stats]) => sum + (stats.includes(s) ? per * of(name) : 0), 0));
+    // What a buff adds goes through the guild's relics and structures on its own, apart from the stats it is taken from
+    const inGuild = (value, s) => { const withRelics = value + share(value, guild.relics[s]); return withRelics + share(withRelics, guild.structures[s]); };
+    const base = (s) => share(naked[s], BASE.reduce((sum, [name, per, stats]) => sum + (stats.includes(s) ? per * of(name) : 0), 0));
     const bonus = (s) => share(Math.max(0, gear.bonus[s]), 0.05 * of('Attune')) + share(Math.max(0, gear.eliteBonus[s]), 0.1 * of('All For One'));
-    const fromGuild = (s) => {
-      const own = Math.max(0, gear.totals[s] + naked[s]);
-      const withRelics = own + guild.flat[s] + share(own + guild.flat[s], guild.relics[s]);
-      const withStructures = withRelics + share(withRelics, guild.structures[s]);
-      return withStructures + share(withStructures, guild.achievements[s]) - own;
-    };
-    const out = Object.fromEntries(STATS.map((s) => [s, Math.max(0, gear.totals[s] + bonus(s) + base(s) + fromGuild(s))]));
+    const out = Object.fromEntries(STATS.map((s) => [s, inGuild(Math.max(0, gear.totals[s] + naked[s]) + guild.flat[s], s) + inGuild(bonus(s), s) + inGuild(base(s), s)]));
     out.def += share(Math.max(0, gear.totals.att - gear.bonus.att), 0.05 * of('Defensive Aura'));
     out.arm += share(Math.max(0, gear.totals.dam - gear.bonus.dam), 0.05 * of('Layered Armor'));
     for (const when of ['sets', 'allSet', 'complete', 'close', 'epic', 'common']) {
       for (const s of STATS) {
         const pct = GEAR.reduce((sum, [name, per, stats, rule]) => sum + (rule === when && stats.includes(s) ? per * levelOf(levels, name) * Number(gear[when]) : 0), 0);
-        out[s] += share(out[s], pct);
+        // The game rounds this one down
+        out[s] += when === 'sets' ? Math.floor(Number(((out[s] * pct) / 100).toFixed(6))) : share(out[s], pct);
       }
     }
+    for (const s of STATS) out[s] += share(out[s], guild.achievements[s]);
     return out;
   }
 

@@ -24,7 +24,7 @@ test('Distil makes only potions stronger, and composed potions can go with 209 f
 test('guild relics add their share of each stat without buffs', () => {
   const none = stats(0, 0, 0, 0, 0);
   const gear = { totals: stats(900, 1000, 0, 0, 0), bonus: none, eliteBonus: none, epic: 0, common: 0, complete: false, sets: 0, allSet: false, close: false };
-  assert.deepEqual(profileStats(gear, stats(100, 0, 0, 0, 10), { Rage: 100 }, globalThis.PvpEngine.guildBonus({ att: 10, hp: 10 })), stats(1120, 1000, 0, 0, 11));
+  assert.deepEqual(profileStats(gear, stats(100, 0, 0, 0, 10), { Rage: 100 }, globalThis.PvpEngine.guildBonus({ att: 10, hp: 10 })), stats(1122, 1000, 0, 0, 11));
 });
 
 test('matchGear finds the same gear as trying everything', async () => {
@@ -150,4 +150,19 @@ test('matchSingles finds nine single items, and a set with single items', async 
     assert.equal(best.off, 0);
     assert.deepEqual(total(best.refs), total(worn));
   }
+});
+
+test('buffs and guild add up as on a real profile in four sets', () => {
+  const none = stats(0, 0, 0, 0, 0);
+  const own = stats(7300, 345, 1500, 1, 1105);
+  const guild = globalThis.PvpEngine.guildBonus(stats(10, 10, 10, 10, 10), { 'Battle Totem': 40, Armory: 40, Weaponsmith: 30, 'Health Shrine': 40, 'Sharpening Stone': 20, 'Guard Tower': 20, Artificer: 20, 'War Shrine': 20, 'Healing Tent': 10 }, stats(true, true, false, true, true));
+  const gear = { totals: stats(12548, 92641, 0, 70653, 0), bonus: none, eliteBonus: none, sets: 4, allSet: true, complete: true, close: false, epic: 0, common: 0 };
+  const profile = (levels, totals = gear.totals) => pick(profileStats({ ...gear, totals }, own, levels, guild));
+  assert.deepEqual(profile({}), [22808, 106510, 1773, 80964, 1481]);
+  assert.deepEqual(profile({ 'Keen Edge': 175 }), [38773, 106510, 1773, 80964, 1481]);
+  assert.deepEqual(profile({ 'Keen Edge': 175, 'Coordinated Attack': 175 }), [42166, 106510, 1773, 88049, 1481]);
+  assert.deepEqual(profile({ Rage: 175, 'Keen Edge': 175, 'Coordinated Attack': 175 }), [47573, 106510, 1773, 88049, 1481]);
+  assert.deepEqual(profile({ Rage: 175 }), [25733, 106510, 1773, 80964, 1481]);
+  // Epic Forge 175: its points count as gear. Each item has Damage and one other stat, so the forge's even split makes them add up
+  assert.deepEqual(profile({}, stats(12548 + 563, 92641 + 3630, 0, 70653 + 563 + 3630, 0)), [23452, 110664, 1773, 85762, 1481]);
 });
