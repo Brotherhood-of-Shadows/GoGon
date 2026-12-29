@@ -51,9 +51,9 @@
   const COMPOSED = { 'Keen Edge': 350, 'Coordinated Defense': 350, 'Coordinated Attack': 350, 'Shield Wall': 355, Sanctuary: 400, 'Anti Deflect': 350, 'Smashing Hammer': 480, Terrorize: 350, Flinch: 400,
     Constitution: 350, 'Armor Boost': 350, Ageless: 350, Anchored: 250, Healer: 350 };
   const PRESETS = { none: 'No buffs', regular: 'Regular buffs (175)', high: '209 buffs', composed: 'Composed potions, the rest 175', composedHigh: 'Composed potions, the rest 209', potions: 'Biggest potions in the game' };
-  // Nobody can cast these. The stat buffs are from the owner; the last six are missing from a player with every buff they could cast
-  const POTION_ONLY = ['Attune', 'Enchant Helmet', 'Enchant Boots', 'Enchant Ring', 'Enchant Amulet', 'Enchant Rune', 'Vitality', 'Balanced Attack', 'Balanced Defense', 'Invigorate', 'Trendy', 'Stout Hearted',
-    'Block', 'Invert', "Reaper's Lantern", 'Undying Zone', 'Enkindle', "Serpent's Pact"];
+  // Nobody can cast these. The stat buffs are from the owner; the last five are missing from a player with every buff they could cast
+  const POTION_ONLY = ['Attune', 'Enchant Helmet', 'Enchant Boots', 'Enchant Ring', 'Enchant Amulet', 'Enchant Rune', 'Vitality', 'Trendy', 'Stout Hearted',
+    'Block', "Reaper's Lantern", 'Undying Zone', 'Enkindle', "Serpent's Pact"];
   /** A buff's level in a preset. Buffs that only potions give are off, except in `potions`. `potions` is the highest level any potion gives: { buff: level }. Distil makes what a potion gives 15% stronger. */
   function presetLevel(preset, name, potions = {}, distil = false) {
     if (preset === 'none' || BUFFS.optional.includes(name)) return 0;
@@ -506,5 +506,93 @@
     return [...found.values()].sort((a, b) => a.off - b.off).slice(0, count);
   }
 
-  root.PvpEngine = { RATES, matchGear, matchSingles, BUFFS, ATTACK_ONLY, DEFEND_ONLY, ENHANCEMENTS, MAX_ENHANCEMENT, PRESETS, POTION_ONLY, presetLevel, STRUCTURES, ACHIEVEMENTS, guildBonus, ownStats, spendPoints, pieceStats, profileStats, createFighter, deflected, odds, best, hardestToBeat };
+  /**
+   * Every combination of sets, with at most two single items, on which the buffs of `who` ({ levels, guild, budget: their level points }) add the `red` numbers.
+   * Without rounding, every piece adds its own share, which depends only on what else is worn: how many sets, whether single items are
+   * among them, and whether all levels are close. So each share is worked out once, and combinations are just sums.
+   * @param {Array<{mask: number, ref: object, single: boolean, inSet: boolean, epic: boolean, low: number, high: number, gear: object, plain: object}>} pieces
+   *   low and high: item levels; gear: { totals, bare, bonus, eliteBonus } as for profileStats(); plain: its stats without the red numbers.
+   * Best first; off: how much of the red numbers does not fit.
+   */
+  async function matchRed(pieces, red, { levels, guild, budget }, job, count = 200) {
+    const zero = Object.fromEntries(STATS.map((s) => [s, 0]));
+    const nothing = { totals: zero, bare: zero, bonus: zero, eliteBonus: zero };
+    const wearing = (kind) => ({ sets: kind >> 5, complete: !(kind & 1), allSet: !(kind & 2), epic: (kind >> 2) & 3, close: Boolean(kind & 16), common: 0 });
+    const kinds = new Map(); // how things are worn -> what is the same for every gear, and the share of each piece
+    const kindOf = (key) => {
+      if (kinds.has(key)) return kinds.get(key);
+      const stats = (gear, naked) => profileStats({ ...gear, ...wearing(key) }, naked, levels, guild);
+      const [none, bare, some] = [stats(nothing, zero), stats(nothing, START), stats(nothing, Object.fromEntries(STATS.map((s) => [s, START[s] + 1000])))];
+      const worth = STATS.map((s) => (some[s] - bare[s]) / 1000 - 1); // red that one level point adds
+      const kind = { wanted: STATS.map((s) => red[s] - bare[s] + START[s]), worth, order: [0, 1, 2, 3, 4].sort((x, y) => worth[y] - worth[x]), shares: new Map(),
+        share(piece) {
+          let share = this.shares.get(piece);
+          if (!share) {
+            const got = stats(piece.gear, zero);
+            share = Float64Array.from(STATS, (s) => got[s] - none[s] - piece.plain[s]);
+            this.shares.set(piece, share);
+          }
+          return share;
+        } };
+      kinds.set(key, kind);
+      return kind;
+    };
+    let best = [];
+    let limit = Infinity;
+    /** How much of the red numbers stays unexplained, once level points fill the gaps where they add the most. */
+    function offOf(kind, left, one, two) {
+      let off = 0;
+      let points = budget;
+      for (const i of kind.order) {
+        let gap = left[i] - (one ? one[i] : 0) - (two ? two[i] : 0);
+        if (gap > 0 && kind.worth[i] > 0) { const spent = Math.min(points, gap / kind.worth[i]); points -= spent; gap -= spent * kind.worth[i]; }
+        off += Math.abs(gap);
+        if (off >= limit) return Infinity;
+      }
+      return off;
+    }
+    function keep(off, refs) {
+      best.push({ off, refs });
+      if (best.length < 2 * count) return;
+      best = best.sort((x, y) => x.off - y.off).slice(0, count);
+      limit = best.at(-1).off;
+    }
+    const sets = Array.from({ length: 9 }, (_, slot) => pieces.filter((p) => !p.single && (p.mask & -p.mask) === 1 << slot));
+    const singles = Array.from({ length: 9 }, (_, slot) => pieces.filter((p) => p.single && p.mask === 1 << slot));
+    /** Fills the open slots, at most two, with every single item. */
+    function finish(worn, open, low, high) {
+      const refs = worn.map((p) => p.ref);
+      const lefts = new Map(); // how things are worn -> { kind, left: what the sets leave of the red numbers }
+      const leftOf = (key) => {
+        if (!lefts.has(key)) {
+          const kind = kindOf(key);
+          lefts.set(key, { kind, left: worn.reduce((left, p) => { const share = kind.share(p); return left.map((value, i) => value - share[i]); }, Float64Array.from(kind.wanted)) });
+        }
+        return lefts.get(key);
+      };
+      const attempt = (one, two) => {
+        const [from, to] = [Math.min(low, one?.low ?? low, two?.low ?? low), Math.max(high, one?.high ?? high, two?.high ?? high)];
+        const { kind, left } = leftOf((worn.length << 5) | (to - from <= 25 ? 16 : 0) | ((Number(one?.epic ?? 0) + Number(two?.epic ?? 0)) << 2) | ((one && !one.inSet) || (two && !two.inSet) ? 2 : 0) | (one ? 1 : 0));
+        const off = offOf(kind, left, one && kind.share(one), two && kind.share(two));
+        if (off < limit) keep(off, [...refs, ...[one, two].filter(Boolean).map((p) => p.ref)]);
+      };
+      if (!open) { attempt(); return; }
+      const other = open & (open - 1);
+      for (const one of singles[31 - Math.clz32(open)]) {
+        if (!other) attempt(one);
+        else for (const two of singles[31 - Math.clz32(open & -open)]) attempt(one, two);
+      }
+    }
+    function* cover(worn, free, open, low, high) {
+      if (free === 0) { finish(worn, open, low, high); return; }
+      yield;
+      const bit = free & -free;
+      for (const p of sets[31 - Math.clz32(bit)]) if ((p.mask & free) === p.mask) yield* cover([...worn, p], free ^ p.mask, open, Math.min(low, p.low), Math.max(high, p.high));
+      if ((open & (open - 1)) === 0) yield* cover(worn, free ^ bit, open | bit, low, high);
+    }
+    for (const _ of cover([], 511, 0, Infinity, -Infinity)) await job.breathe();
+    return best.sort((x, y) => x.off - y.off).slice(0, count);
+  }
+
+  root.PvpEngine = { RATES, matchGear, matchSingles, matchRed, BUFFS, ATTACK_ONLY, DEFEND_ONLY, ENHANCEMENTS, MAX_ENHANCEMENT, PRESETS, POTION_ONLY, presetLevel, STRUCTURES, ACHIEVEMENTS, guildBonus, levelPoints, ownStats, spendPoints, pieceStats, profileStats, createFighter, deflected, odds, best, hardestToBeat };
 })(typeof window === 'undefined' ? globalThis : window);

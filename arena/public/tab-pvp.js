@@ -141,11 +141,11 @@ const gearKey = (build) => build.refs.map((ref) => ref.set?.name ?? ref.item.id)
 const SEARCH_MS = 6000;
 const noSets = (gear) => gear.build.refs.every((ref) => !ref.set);
 const manySingles = (gear) => gear.build.refs.filter((ref) => ref.item).length > 2;
-/** The three best, with gear of the other kind (only single items, or with sets) as the third when it fits well too. */
-function bestThree(list) {
-  const three = list.slice(0, 3);
+/** The best few, with gear of the other kind (only single items, or with sets) as the last when it fits well too. */
+function bestFew(list, count = 3) {
+  const few = list.slice(0, count);
   const other = list.find((gear) => gear.off <= GOOD_MATCH && noSets(gear) !== noSets(list[0]));
-  return !other || three.includes(other) ? three : [...three.slice(0, 2), other];
+  return !other || few.includes(other) ? few : [...few.slice(0, -1), other];
 }
 
 /** The gear with the opponent's level points where they explain the red numbers best, or `plain` when their stats without those are known. */
@@ -194,27 +194,55 @@ async function findGear(profile, red, them, job) {
     await job.breathe();
   }
   if (!(byFit()[0]?.off <= GOOD_MATCH)) { tried.clear(); await search(byFit()[0]?.naked ?? them.naked, { ms: SEARCH_MS }); }
-  return bestThree(byFit());
+  return bestFew(byFit());
+}
+
+/** Sets and items from a level on, as matchRed() wants them. */
+function redPieces(minLevel, { levels, rules }) {
+  const only = { 'Epic Forge': levels['Epic Forge'], 'Epic Craft': levels['Epic Craft'] };
+  const none = byStat(() => 0);
+  const piece = (items, ref, mask) => {
+    const forged = items.map((it) => forgeItem(it, rules.hellForgeLevel));
+    const added = (list) => byStat((s) => list.reduce((total, stats) => total + stats[s], 0));
+    const bonus = ref.set?.bonus ?? none;
+    const craft = levels['Epic Craft'] > 0 ? added(items.map((it) => ({ ...none, ...it.craft }))) : none;
+    const bare = added([...forged, bonus]);
+    return { mask, ref, single: !ref.set, inSet: setPieces.has(items[0]), epic: !ref.set && items[0].rarity === 'Epic', low: Math.min(...items.map((it) => it.level)), high: Math.max(...items.map((it) => it.level)),
+      gear: { totals: added([...items.map((it, i) => PVP.pieceStats(it, forged[i], levels)), bonus]), bare: added(items.map((it, i) => PVP.pieceStats(it, forged[i], only))), bonus, eliteBonus: ref.set?.rarity === 'Super Elite' ? bonus : none },
+      plain: byStat((s) => bare[s] - craft[s]) };
+  };
+  const wearable = ({ level }) => level <= rules.maxLevel && level >= minLevel;
+  return [...dataset.sets.filter(wearable).map((set) => piece(set.pieces, { set }, set.mask)),
+    ...dataset.items.filter(wearable).map((it) => piece([it], { item: plusOneStats({ id: `catalog_${it.id}` }, rules.hellForgeLevel) }, 1 << dataset.slots.indexOf(it.slot)))];
 }
 
 /**
  * The same for a cloaked player, who shows only the red numbers: gear on which the chosen buffs would add just those.
- * What buffs add to a stat depends on the gear, so it takes the most promising gear so far, works out which stats would give the red
+ * First it tries every combination of sets with at most two single items. Then, for epics and more single items, it takes the most promising gear so far, works out which stats would give the red
  * numbers with the same buffs, looks for gear with those stats, and goes on from the best of all it has seen.
- * shortcut: it stops after `ms` and tries only gear near the player's level, so the best fit can be missed.
+ * shortcut: this second part stops after `ms`, and both try only gear near the player's level, so epics that fit best can be missed.
  */
 async function findGearFromRed(red, them, job, ms = SEARCH_MS) {
-  const builds = await candidatesOf(them, job);
-  job.progress('Working out what they wear');
   const found = new Map(); // gear -> { ...shown(), off }
   const add = (plain) => {
     if (found.has(gearKey(plain.build))) return;
     const gear = withPoints(plain, red, them);
     found.set(gearKey(gear.build), { ...gear, off: distance(gear.red, red) / sum(red) });
   };
-  builds.filter((_, i) => i % Math.ceil(builds.length / 200) === 0).forEach((candidate) => add(shown(candidate, them)));
   const tried = new Set();
   const byFit = () => [...found.values()].sort((a, b) => a.off - b.off);
+  for (const share of [0.8, 0.6]) {
+    job.progress('Trying every combination of sets. This can take a minute');
+    const level = them.rules.maxLevel;
+    const matches = await PVP.matchRed(redPieces(Math.min(level * share, level - 100), them), red, { levels: them.levels, guild: them.guild, budget: PVP.levelPoints(level) }, job);
+    matches.forEach(({ refs }) => add(shown(fighterOf(withBuffs(refs, them.levels, () => them.rules.hellForgeLevel), them), them)));
+    if (byFit()[0]?.off < 0.01) break;
+  }
+  if (found.size === 0) {
+    const builds = await candidatesOf(them, job);
+    builds.filter((_, i) => i % Math.ceil(builds.length / 200) === 0).forEach((candidate) => add(shown(candidate, them)));
+  }
+  job.progress('Trying epics and single items');
   const end = Date.now() + ms;
   for (let turn = 0; Date.now() < end; turn++) {
     // Sets gain more from buffs than epics do, so the two kinds of gear lead to different stats: the first turns also go to gear without sets, and to sets with many single items
@@ -232,7 +260,7 @@ async function findGearFromRed(red, them, job, ms = SEARCH_MS) {
     (await gearNear(target, them, job, { count: 25, ms: 500, near: true, epics: turn === 0 || manySingles(guess), sets: !manySingles(guess) })).forEach(add);
     await job.breathe();
   }
-  return bestThree(byFit());
+  return bestFew(byFit(), 6);
 }
 
 /** Gear with stats near `target`, as shown() with `off`. */

@@ -12,6 +12,7 @@ test('presets: composed and potion levels, capped buffs, and trades left off', (
   assert.deepEqual(['regular', 'high', 'composed', 'potions'].map((p) => presetLevel(p, 'Flinch', { Flinch: 500 })), [175, 209, 400, 500]);
   assert.deepEqual([presetLevel('composed', 'Dark Curse'), presetLevel('high', 'Deflect'), presetLevel('potions', 'Entrench')], [175, 175, 0]);
   assert.deepEqual(['regular', 'high', 'composedHigh', 'potions'].map((p) => presetLevel(p, 'Vitality', { Vitality: 300 })), [0, 0, 0, 300], 'only potions give it');
+  assert.deepEqual(['Balanced Attack', 'Balanced Defense', 'Invigorate', 'Invert'].map((name) => presetLevel('high', name)), [209, 209, 209, 209], 'these can be cast');
 });
 
 test('Distil makes only potions stronger, and composed potions can go with 209 for the rest', () => {
@@ -176,4 +177,33 @@ test('buffs and guild add up as on a real profile in four sets', () => {
   // The shield has the same craft of 120 Attack
   const both = extra({ 'Enchant Weapon': 209, 'Epic Craft': 209 });
   assert.equal(profile({}, { ...both, att: both.att + 126 })[0], 24232);
+});
+
+test('matchRed finds the sets and single items from the red numbers alone', async () => {
+  const { matchRed, guildBonus } = globalThis.PvpEngine;
+  let seed = 5;
+  const random = (n) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return Math.floor((seed / 4294967296) * n); };
+  const none = stats(0, 0, 0, 0, 0);
+  const levels = { 'Keen Edge': 209, 'Shield Wall': 209, 'Smashing Hammer': 209, 'Coordinated Attack': 209, 'Coordinated Defense': 209, 'Perfect Fit': 209, 'Layered Armor': 209, Rage: 209, 'Balanced Attack': 209, Invigorate: 209 };
+  const guild = guildBonus(stats(10, 10, 10, 10, 10), { Armory: 40 });
+  const piece = (mask, single) => {
+    const plain = stats(random(9000), random(9000), random(3000), random(9000), random(3000));
+    const level = 1000 + random(60);
+    return { mask, single, inSet: random(2) > 0, epic: single && random(3) === 0, low: level, high: level, gear: { totals: plain, bare: plain, bonus: none, eliteBonus: none }, plain };
+  };
+  const pieces = [...Array.from({ length: 24 }, (_, i) => piece([3, 12, 48, 192][i % 4] << (i > 11 ? 1 : 0), false)), ...Array.from({ length: 36 }, (_, i) => piece(1 << (i % 9), true))];
+  pieces.forEach((p) => { p.ref = p; });
+  const own = stats(700, 300, 1, 1, 10);
+  for (const masks of [[3, 12, 48, 192, 256], [6, 24, 96, 384, 1], [3, 12, 48, 64, 384], [3, 12, 96, 16, 384]]) {
+    const worn = masks.map((mask) => { const fitting = pieces.filter((p) => p.mask === mask); return fitting[random(fitting.length)]; });
+    const total = Object.fromEntries(Object.keys(none).map((s) => [s, worn.reduce((sum, p) => sum + p.plain[s], 0)]));
+    const singles = worn.filter((p) => p.single);
+    const all = worn.map((p) => p.low);
+    const shown = profileStats({ totals: total, bare: total, bonus: none, eliteBonus: none, sets: worn.length - singles.length, complete: singles.length === 0, allSet: singles.every((p) => p.inSet), epic: singles.filter((p) => p.epic).length, common: 0, close: Math.max(...all) - Math.min(...all) <= 25 }, own, levels, guild);
+    const red = Object.fromEntries(Object.keys(none).map((s) => [s, shown[s] - total[s] - own[s]]));
+    const found = await matchRed(pieces, red, { levels, guild, budget: 998 }, { breathe() {} }, 50);
+    const mine = found.find(({ refs }) => refs.length === worn.length && worn.every((p) => refs.includes(p)));
+    assert.ok(mine && mine.off < 20, `the real gear is found and fits: ${mine?.off}`);
+    assert.ok(found.every(({ off }, i) => i === 0 || off >= found[i - 1].off));
+  }
 });
