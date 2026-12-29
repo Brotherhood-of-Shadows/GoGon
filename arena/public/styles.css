@@ -542,7 +542,7 @@ input:focus, select:focus {
   margin: 2px 4px 2px 0;
 }
 
-/* v7 Additions: Inline BiS +1 Slot Customizer, My +1 Item List & Pareto Controls */
+/* v7 Additions: Inline BiS +1 Slot Customizer & Pareto Controls */
 .button-stack {
   display: flex;
   flex-direction: column;
@@ -649,8 +649,8 @@ input:focus, select:focus {
 .move-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin-top: 6px; }
 [aria-busy="true"] #optimizerResultsContainer, [aria-busy="true"] .meta-table { opacity: 0.45; }
 /* Separate arenas */
-[data-arena="none"] .only-moves, [data-arena="moves"] .only-none { display: none !important; }
-.arena-switch { max-width: 1360px; margin: 0 auto 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+[data-arena="none"] :is(.only-moves, .only-pvp), [data-arena="moves"] :is(.only-none, .only-pvp), [data-arena="pvp"] :is(.only-none, .only-moves, .only-arena) { display: none !important; }
+.arena-switch { max-width: 1360px; margin: 0 auto 10px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .arena-switch a { border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; color: var(--muted); text-decoration: none; font-size: 0.85rem; }
 .arena-switch a strong { display: block; font-size: 1rem; color: var(--text); }
 .arena-switch a:hover { border-color: var(--primary); }
@@ -797,3 +797,27 @@ label.step-name { cursor: pointer; }
 .stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; align-items: end; margin-bottom: 12px; }
 @media (max-width: 900px) { .pvp-sides { grid-template-columns: 1fr; } }
 .data-table .text-ok, .data-table .text-warn { font-size: inherit; }
+.pvp-sides input:not([type="checkbox"]), .pvp-sides select { min-width: 0; }
+.profile-stat { display: grid; grid-template-columns: 72px 1fr 1fr; gap: 8px; align-items: center; margin-bottom: 8px; }
+.profile-stat label { font-weight: 700; }
+.red-stat { color: #ff6b5e; white-space: nowrap; }
+.profile-stat .red-stat { display: flex; align-items: center; gap: 4px; }
+.profile-stat .red-stat input { color: inherit; }
+.buff-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 12px; }
+.buff { display: grid; grid-template-columns: 25px 1fr 68px; gap: 8px; align-items: center; font-size: 0.85rem; }
+.buff img { border-radius: 4px; background: #000; }
+.pvp-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 14px; margin: 12px 0 20px; }
+.pvp-card { display: flex; flex-direction: column; gap: 10px; }
+.pvp-card h4, .pvp-card p { margin: 0; }
+.pvp-card .btn { margin-top: auto; }
+.pvp-win { font-size: 1.5rem; }
+.pvp-worn { display: grid; gap: 10px; }
+.pvp-worn ul { margin: 0; padding-left: 18px; font-size: 0.9rem; }
+.gear { display: grid; grid-template-columns: repeat(3, 78px); justify-content: center; gap: 8px; padding: 12px; background: #000; border-radius: 8px; }
+.gear-slot { position: relative; display: grid; place-items: center; height: 86px; border: 1px solid currentColor; border-radius: 4px; background: #14161a; font-size: 0.72rem; text-align: center; overflow: hidden; }
+.gear-slot img { max-width: 70px; max-height: 66px; }
+.gear-slot .muted { opacity: 0.6; }
+.gear-forge { position: absolute; bottom: 0; left: 0; right: 0; color: #ff8c2b; font-size: 0.6rem; letter-spacing: 2px; line-height: 1.3; }
+.profile { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin: 0; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.profile dt { color: var(--success); font-weight: 700; }
+.profile dd { margin: 0; }

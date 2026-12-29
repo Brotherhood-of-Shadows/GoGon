@@ -70,6 +70,7 @@ const cookieOf = answer => answer.headers['set-cookie'][0].split(';')[0];
 
 test('the public address serves the login page, and nothing else without a session', async () => {
     assert.equal((await call('GET', '/login')).status, 200);
+    assert.equal((await call('GET', '/favicon.ico')).headers['content-type'], 'image/x-icon');
     assert.equal((await call('GET', '/login', { host: '203.0.113.7' })).status, 421, 'only the exact address');
     for (const url of ['/api/state', '/api/logs', '/api/logs/gogon/gogon', '/assets/app.js']) assert.equal((await call('GET', url)).status, 401, url);
 });

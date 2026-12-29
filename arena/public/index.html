@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Fallen Sword Arena Optimizer</title>
   <script src="mode.js"></script>
-  <link rel="icon" href="data:," />
+  <link rel="icon" href="favicon.ico" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -18,27 +18,25 @@
       </div>
       <div class="header-badges">
         <span class="badge" id="datasetCountBadge">Loading sets...</span>
-        <span class="badge badge-accent">Base: 1 / HP: 10 | +1–5% Var | T11+ Def/Arm Fatigue (min 1)</span>
+        <span class="badge badge-accent only-arena">Base: 1 / HP: 10 | +1–5% Var | T11+ Def/Arm Fatigue (min 1)</span>
         <span class="badge" id="accountBadge"></span>
         <button id="logoutButton" class="btn btn-secondary btn-sm">Sign out</button>
       </div>
     </div>
     <nav class="arena-switch" aria-label="Arena type">
-      <a href="arena" class="only-none" aria-current="page"><strong>No Moves arena</strong> Basic Attack every turn</a>
-      <a href="arena" class="only-moves"><strong>No Moves arena</strong> Basic Attack every turn</a>
-      <a href="arena?arena=moves" class="only-none"><strong>With Moves arena</strong> One skill per turn</a>
-      <a href="arena?arena=moves" class="only-moves" aria-current="page"><strong>With Moves arena</strong> One skill per turn</a>
+      <a href="arena" data-page="none"><strong>No Moves arena</strong> Basic Attack every turn</a>
+      <a href="arena?arena=moves" data-page="moves"><strong>With Moves arena</strong> One skill per turn</a>
+      <a href="arena?arena=pvp" data-page="pvp"><strong>PvP</strong> Fights between players, with buffs</a>
     </nav>
     <nav class="tab-nav" role="tablist">
-      <button class="tab-button active" data-tab="optimizerTab" role="tab" aria-selected="true">Setup Optimizer</button>
+      <button class="tab-button only-pvp" data-tab="pvpTab" role="tab" aria-selected="false">Beat a Player</button>
+      <button class="tab-button active only-arena" data-tab="optimizerTab" role="tab" aria-selected="true">Setup Optimizer</button>
       <button class="tab-button" data-tab="builderTab" role="tab" aria-selected="false">Build My Own</button>
-      <button class="tab-button" data-tab="pvpTab" role="tab" aria-selected="false">Beat a Player</button>
-      <button class="tab-button" data-tab="itemsTab" role="tab" aria-selected="false">My +1 Item List <span class="pill" id="itemsCountPill">0</span></button>
-      <button class="tab-button" data-tab="savedTab" role="tab" aria-selected="false">Saved Setups &amp; 1v1 Sim <span class="pill" id="savedCountPill">0</span></button>
-      <button class="tab-button" data-tab="tournamentTab" role="tab" aria-selected="false">Tournament Meta (8–16P)</button>
-      <button class="tab-button" data-tab="historyTab" role="tab" aria-selected="false">Arena History <span class="pill" id="historyCountPill">0</span></button>
-      <button class="tab-button hidden" id="masterTabButton" data-tab="masterTab" role="tab" aria-selected="false">All Accounts</button>
-      <button class="tab-button" data-tab="explorerTab" role="tab" aria-selected="false">Set Explorer</button>
+      <button class="tab-button" data-tab="savedTab" role="tab" aria-selected="false">Saved Setups<span class="only-arena"> &amp; 1v1 Sim</span> <span class="pill" id="savedCountPill">0</span></button>
+      <button class="tab-button only-arena" data-tab="tournamentTab" role="tab" aria-selected="false">Tournament Meta (8–16P)</button>
+      <button class="tab-button only-arena" data-tab="historyTab" role="tab" aria-selected="false">Arena History <span class="pill" id="historyCountPill">0</span></button>
+      <button class="tab-button hidden only-arena" id="masterTabButton" data-tab="masterTab" role="tab" aria-selected="false">All Accounts</button>
+      <button class="tab-button only-arena" data-tab="explorerTab" role="tab" aria-selected="false">Set Explorer</button>
       <button class="tab-button only-moves" data-tab="movesTab" role="tab" aria-selected="false">Arena Moves (21)</button>
     </nav>
   </header>
@@ -48,7 +46,7 @@
     <p id="catalogNotice" class="card hidden" role="status"></p>
 
     <!-- TAB 1: SETUP OPTIMIZER -->
-    <section id="optimizerTab" class="tab-panel active">
+    <section id="optimizerTab" class="tab-panel active only-arena">
       <div class="grid-layout">
         <aside class="card controls-card" id="optimizerControls">
           <h2>Find a build</h2>
@@ -139,7 +137,6 @@
             <label for="plusOneSelect">+1 item in the open slot</label>
             <select id="plusOneSelect">
               <option value="auto" selected>Best in slot, chosen for each build</option>
-              <option value="mine">Only from My +1 Item List</option>
               <option value="none">Leave it open</option>
             </select>
             <p class="helper-note">You can change the item on every result. Opponents always use the best one.</p>
@@ -188,7 +185,11 @@
     <section id="builderTab" class="tab-panel">
       <div class="card">
         <h2>Build my own setup</h2>
-        <p class="muted">Add whole sets, or choose an item for each slot. A set gives its bonus once every piece is on. Every item starts with its best craft and Hell Forge 5; change the forge in the list. Your max level comes from the Setup Optimizer tab, and so does the opponents' Hell Forge.</p>
+        <p class="muted">Add whole sets, or choose an item for each slot. A set gives its bonus once every piece is on. Every item starts with its best craft and Hell Forge 5; change the forge in the list.</p>
+        <div class="stat-grid">
+          <label class="field"><span>Max equip level</span><input type="number" id="builderLevel" min="1" max="10000" placeholder="e.g. 500" /></label>
+          <label class="field only-arena"><span>Opponents' Hell Forge</span><select id="builderOpponentForge"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option></select></label>
+        </div>
         <div class="button-group builder-actions">
           <button id="builderAddSet" class="btn btn-primary">Browse sets by level or stat…</button>
           <button id="builderClear" class="btn btn-secondary">Clear all slots</button>
@@ -201,21 +202,37 @@
     <section id="pvpTab" class="tab-panel">
       <div class="card">
         <h2>Beat a player</h2>
-        <p class="muted">For normal player fights, where buffs and potions work. In the arena they don't, so use the Setup Optimizer there. Your max level and Hell Forge come from the Setup Optimizer tab, and you are the one attacking.</p>
+        <p class="muted">For normal player fights, where buffs and potions work. You are the one attacking.</p>
         <form id="pvpForm">
           <div class="pvp-sides">
             <fieldset>
               <legend>Opponent</legend>
-              <p class="muted">Type the stats their profile shows. Hidden stats? Use "Find the hardest set to beat" for the worst case.</p>
-              <div id="pvpStats_o" class="stat-grid"></div>
+              <p class="muted">Copy the numbers from their profile, the red ones too: they show what buffs add, and without them we can work out what the player wears. Hidden stats? Use "Find the hardest set to beat" for the worst case.</p>
+              <div id="pvpStats_o"></div>
+              <div class="stat-grid">
+                <label class="field"><span>Their max equip level</span><input type="number" name="o_level" min="1" max="10000" placeholder="same as yours" /></label>
+                <label class="field"><span>Hell Forge</span><select name="o_forge"></select></label>
+              </div>
+              <h4>Guild relic bonuses (0–10%)</h4>
+              <div id="pvpGuild_o" class="stat-grid"></div>
               <label class="field"><span>Their buffs</span><select name="o_preset"></select></label>
-              <details><summary>Change their buffs and enhancements</summary><div id="pvpBuffs_o"></div><h4>Enhancements</h4><div id="pvpEnh" class="stat-grid"></div></details>
+              <label class="check-line"><input type="checkbox" name="o_distil" /> Distil: potions 15% stronger</label>
+              <details><summary>Change their buffs and enhancements</summary><div id="pvpBuffs_o"></div><h4>Enhancements</h4>
+                <label class="check-line"><input type="checkbox" name="o_found" checked /> Use those of the gear we find, when it fits well</label>
+                <div id="pvpEnh" class="stat-grid"></div></details>
             </fieldset>
             <fieldset>
               <legend>You</legend>
-              <p class="muted">Your stats with no gear and no buffs on, from your profile. Leave them empty if you don't know them; the odds will be a little too low.</p>
+              <p class="muted">Your stats with no gear and no buffs on, from your profile. We assume the opponent has the same. Leave them empty if you don't know them; the results will be a little less exact.</p>
               <div id="pvpStats_m" class="stat-grid"></div>
+              <div class="stat-grid">
+                <label class="field"><span>Your max equip level</span><input type="number" name="m_level" min="1" max="10000" placeholder="e.g. 500" /></label>
+                <label class="field"><span>Hell Forge</span><select name="m_forge"></select></label>
+              </div>
+              <h4>Guild relic bonuses (0–10%)</h4>
+              <div id="pvpGuild_m" class="stat-grid"></div>
               <label class="field"><span>Your buffs</span><select name="m_preset"></select></label>
+              <label class="check-line"><input type="checkbox" name="m_distil" /> Distil: potions 15% stronger</label>
               <details><summary>Change your buffs</summary><div id="pvpBuffs_m"></div></details>
             </fieldset>
           </div>
@@ -230,101 +247,9 @@
       </div>
     </section>
 
-    <!-- TAB 2: MY +1 ITEM LIST -->
-    <section id="itemsTab" class="tab-panel">
-      <div class="card">
-        <div class="card-header-flex">
-          <div>
-            <h2>My +1 Non-Set Item List</h2>
-            <p class="muted">Items you own. Kept in this browser. Pick them from the game's item list, or type the stats of one that is not there.</p>
-          </div>
-          <div class="button-group">
-            <button id="exportItemsButton" class="btn btn-secondary">Export Items JSON</button>
-            <label class="btn btn-secondary file-label">
-              Import Items JSON
-              <input type="file" id="importItemsInput" accept=".json" hidden />
-            </label>
-          </div>
-        </div>
-
-        <form id="addPlusOneItemForm" class="item-form-grid">
-          <div class="form-group">
-            <label for="newItemName">Item Name</label>
-            <input type="text" id="newItemName" placeholder="e.g. Custom 4600 Weapon" required />
-          </div>
-          <div class="form-group">
-            <label for="newItemSlot">Slot</label>
-            <select id="newItemSlot">
-              <option value="Helmet">Helmet</option>
-              <option value="Armor">Armor</option>
-              <option value="Gloves">Gloves</option>
-              <option value="Boots">Boots</option>
-              <option value="Weapon" selected>Weapon</option>
-              <option value="Shield">Shield</option>
-              <option value="Ring">Ring</option>
-              <option value="Amulet">Amulet</option>
-              <option value="Rune">Rune</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="newItemLevel">Level</label>
-            <input type="number" id="newItemLevel" min="1" max="10000" value="4600" />
-          </div>
-          <div class="form-group">
-            <label for="newItemAtt">Att</label>
-            <input type="number" id="newItemAtt" value="0" />
-          </div>
-          <div class="form-group">
-            <label for="newItemDef">Def</label>
-            <input type="number" id="newItemDef" value="0" />
-          </div>
-          <div class="form-group">
-            <label for="newItemArm">Arm</label>
-            <input type="number" id="newItemArm" value="0" />
-          </div>
-          <div class="form-group">
-            <label for="newItemDam">Dam</label>
-            <input type="number" id="newItemDam" value="0" />
-          </div>
-          <div class="form-group">
-            <label for="newItemHp">HP</label>
-            <input type="number" id="newItemHp" value="0" />
-          </div>
-          <div class="form-group align-end">
-            <button type="submit" class="btn btn-secondary full-width">Add typed item</button>
-          </div>
-          <div class="form-group align-end">
-            <button type="button" id="pickCatalogItemButton" class="btn btn-primary full-width">Choose from item list…</button>
-          </div>
-        </form>
-        <p class="helper-note">Typed stats must include perfect craft and Hell Forge. Items from the list get both added for you.</p>
-        <div id="myItemsFilterSlot"></div>
-
-        <div class="table-wrapper" style="margin-top:12px;">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Slot</th>
-                <th>Lvl</th>
-                <th>Item Name</th>
-                <th>Att</th>
-                <th>Def</th>
-                <th>Arm</th>
-                <th>Dam</th>
-                <th>HP</th>
-                <th>Total</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody id="plusOneItemsTableBody"></tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
     <!-- TAB 3: SAVED SETUPS & 1v1 SIMULATOR -->
     <section id="savedTab" class="tab-panel">
-      <div class="card">
+      <div class="card only-arena">
         <div class="card-header-flex">
           <div>
             <h2>1v1 Fight Simulator</h2>
@@ -363,7 +288,7 @@
         <div class="card-header-flex">
           <div>
             <h2>Saved Setups</h2>
-            <p class="muted">Kept in your account, separately for each arena. Used by the 1v1 simulator, the Tournament tab and your Arena History. Importing adds to this list.</p>
+            <p class="muted">Kept in your account, separately for No Moves, With Moves and PvP. <span class="only-arena">Used by the 1v1 simulator, the Tournament tab and your Arena History. </span>Importing adds to this list.</p>
           </div>
           <div class="button-group">
             <button id="exportSavedButton" class="btn btn-secondary">Export JSON</button>
@@ -371,7 +296,7 @@
               Import JSON
               <input type="file" id="importSavedInput" accept=".json" hidden />
             </label>
-            <button class="btn btn-secondary add-meta-btn">Add strongest opponents</button>
+            <button class="btn btn-secondary add-meta-btn only-arena">Add strongest opponents</button>
           </div>
         </div>
         <p id="savedNotice" class="muted"></p>
@@ -687,6 +612,6 @@
   <script src="pvp.js"></script>
   <script src="site.js"></script>
   <script src="tracker.js"></script>
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>

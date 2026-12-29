@@ -49,11 +49,13 @@
   // docs/ComposingGuide/composing-skills.html
   const COMPOSED = { 'Keen Edge': 350, 'Coordinated Defense': 350, 'Coordinated Attack': 350, 'Shield Wall': 355, Sanctuary: 400, 'Anti Deflect': 350, 'Smashing Hammer': 480, Terrorize: 350, Flinch: 400,
     Constitution: 350, 'Armor Boost': 350, Ageless: 350, Anchored: 250, Healer: 350 };
-  const PRESETS = { none: 'No buffs', regular: 'Regular buffs (175)', high: '209 buffs', composed: 'Composed potions, the rest 175', potions: 'Biggest potions in the game' };
-  /** A buff's level in a preset. `potions` is the highest level any potion gives: { buff: level }. */
-  function presetLevel(preset, name, potions = {}) {
+  const PRESETS = { none: 'No buffs', regular: 'Regular buffs (175)', high: '209 buffs', composed: 'Composed potions, the rest 175', composedHigh: 'Composed potions, the rest 209', potions: 'Biggest potions in the game' };
+  /** A buff's level in a preset. `potions` is the highest level any potion gives: { buff: level }. Distil makes what a potion gives 15% stronger. */
+  function presetLevel(preset, name, potions = {}, distil = false) {
     if (preset === 'none' || BUFFS.optional.includes(name)) return 0;
-    const level = { regular: 175, high: 209, composed: COMPOSED[name] ?? 175, potions: Math.max(209, COMPOSED[name] ?? 0, potions[name] ?? 0) }[preset];
+    const drunk = (level) => Math.floor((level * (distil ? 115 : 100)) / 100);
+    const composed = COMPOSED[name] && drunk(COMPOSED[name]);
+    const level = { regular: 175, high: 209, composed: composed ?? 175, composedHigh: composed ?? 209, potions: Math.max(209, composed ?? 0, drunk(potions[name] ?? 0)) }[preset];
     return Math.min(level, MAX_LEVEL[name] ?? Infinity);
   }
 
@@ -68,12 +70,12 @@
       : forged[s] + share(forged[s] - item[s], 0.5 * levelOf(levels, 'Epic Forge')) + share(item.craft?.[s] ?? 0, 0.5 * levelOf(levels, 'Epic Craft')) + share(forged[s], pct)]));
   }
 
-  /** The stats a profile shows. gear: { totals, bonus, eliteBonus, sets, allSet, complete, close, epic, common }, where totals hold bonus (all set bonuses) and that holds eliteBonus (of Super Elite sets); naked: the player's stats without gear or buffs. */
-  function profileStats(gear, naked, levels) {
+  /** The stats a profile shows. gear: { totals, bonus, eliteBonus, sets, allSet, complete, close, epic, common }, where totals hold bonus (all set bonuses) and that holds eliteBonus (of Super Elite sets); naked: the player's stats without gear or buffs; guild: { stat: % from guild relics }. */
+  function profileStats(gear, naked, levels, guild = {}) {
     const of = (name) => levelOf(levels, name);
     const base = (s) => naked[s] + share(naked[s], BASE.reduce((sum, [name, per, stats]) => sum + (stats.includes(s) ? per * of(name) : 0), 0));
     const bonus = (s) => share(Math.max(0, gear.bonus[s]), 0.05 * of('Attune')) + share(Math.max(0, gear.eliteBonus[s]), 0.1 * of('All For One'));
-    const out = Object.fromEntries(STATS.map((s) => [s, Math.max(0, gear.totals[s] + bonus(s) + base(s))]));
+    const out = Object.fromEntries(STATS.map((s) => [s, Math.max(0, gear.totals[s] + bonus(s) + base(s) + share(Math.max(0, gear.totals[s] + naked[s]), guild[s] ?? 0))]));
     out.def += share(Math.max(0, gear.totals.att - gear.bonus.att), 0.05 * of('Defensive Aura'));
     out.arm += share(Math.max(0, gear.totals.dam - gear.bonus.dam), 0.05 * of('Layered Armor'));
     for (const when of ['sets', 'allSet', 'complete', 'close', 'epic', 'common']) {
@@ -287,5 +289,100 @@
     return hardest;
   }
 
-  root.PvpEngine = { BUFFS, ATTACK_ONLY, DEFEND_ONLY, ENHANCEMENTS, PRESETS, presetLevel, pieceStats, profileStats, createFighter, deflected, odds, best, hardestToBeat };
+  /**
+   * The gear whose stats come closest to `target`: every way to fill the nine slots with sets and at most two single items.
+   * @param {Array<{mask: number, totals: object, ref: object}>} pieces Sets, and single items (one slot in the mask).
+   * shortcut: after `ms` it answers with the best so far, which may miss a closer one; move it to a worker if that happens often.
+   * @returns {Promise<Array<{refs: object[], off: number}>>} Best first; off: how many points of stats do not fit.
+   */
+  async function matchGear(pieces, target, job, count = 12, ms = 8000) {
+    // How far two sets of stats are apart is the largest of 16 sums of their differences, one for every choice of signs. With each sum
+    // kept apart, the least and the most the free slots can add to it show early that a combination cannot come close.
+    const signs = Array.from({ length: 16 }, (_, bits) => STATS.map((_stat, i) => (i > 0 && bits & (1 << (i - 1)) ? -1 : 1))); // [0] is the plain total
+    const sums = (stats) => Float64Array.from(signs, (sign) => STATS.reduce((sum, s, i) => sum + sign[i] * stats[s], 0));
+    const isSingle = ({ mask }) => (mask & (mask - 1)) === 0;
+    const list = pieces.map(({ mask, totals, ref }) => ({ mask, ref, sums: sums(totals) }));
+    const covering = Array.from({ length: 9 }, (_, slot) => list.filter((p) => !isSingle(p) && (p.mask & -p.mask) === 1 << slot));
+    const singles = Array.from({ length: 9 }, (_, slot) => list.filter((p) => p.mask === 1 << slot).sort((a, b) => a.sums[0] - b.sums[0]));
+    const slotOf = (free) => 31 - Math.clz32(free & -free);
+    const reach = [{ low: new Float64Array(16), high: new Float64Array(16) }]; // for each group of free slots
+    for (let free = 1; free < 512; free++) {
+      const slot = slotOf(free);
+      const [low, high] = [reach[free ^ (1 << slot)].low.slice(), reach[free ^ (1 << slot)].high.slice()]; // the slot may stay empty
+      const add = (p) => {
+        const rest = reach[free ^ p.mask];
+        for (let k = 0; k < 16; k++) { low[k] = Math.min(low[k], rest.low[k] + p.sums[k]); high[k] = Math.max(high[k], rest.high[k] + p.sums[k]); }
+      };
+      singles[slot].forEach(add);
+      for (const p of covering[slot]) if ((p.mask & free) === p.mask) add(p);
+      reach[free] = { low, high };
+    }
+
+    let best = [];
+    let limit = Infinity;
+    const nothing = new Float64Array(16);
+    /** How far off the result is at least, once `added` is worn and the `free` slots are filled as well as possible. */
+    function least(left, added, free) {
+      const { low, high } = reach[free];
+      let off = 0;
+      for (let k = 0; k < 16; k++) {
+        const wanted = left[k] - added[k];
+        if (low[k] - wanted > off) off = low[k] - wanted;
+        if (wanted - high[k] > off) off = wanted - high[k];
+      }
+      return off;
+    }
+    const minus = (left, added) => left.map((value, k) => value - added[k]);
+
+    /** Fills the slots left for single items. */
+    function fill(left, open, refs) {
+      if (open === 0) {
+        best.push({ refs, off: least(left, nothing, 0) });
+        best.sort((a, b) => a.off - b.off);
+        if (best.length > count) best.pop();
+        if (best.length === count) limit = Math.min(limit, best.at(-1).off);
+        return;
+      }
+      const slot = slotOf(open);
+      const rest = open ^ (1 << slot);
+      const items = singles[slot];
+      if (items.length === 0) { fill(left, rest, refs); return; }
+      // Sorted by total: only totals within the limit can fit
+      const [lowest, highest] = [left[0] - reach[rest].high[0] - limit, left[0] - reach[rest].low[0] + limit];
+      let from = 0;
+      let to = items.length;
+      while (from < to) { const middle = (from + to) >> 1; if (items[middle].sums[0] < lowest) from = middle + 1; else to = middle; }
+      for (let i = from; i < items.length && items[i].sums[0] <= highest; i++) {
+        if (least(left, items[i].sums, rest) < limit) fill(minus(left, items[i].sums), rest, [...refs, items[i].ref]);
+      }
+    }
+    /** Covers the lowest free slot with a set, or leaves it for a single item. Yields often, so the page stays usable. */
+    function* cover(left, free, open, refs) {
+      yield;
+      if (free === 0) { fill(left, open, refs); return; }
+      const slot = slotOf(free);
+      for (const p of covering[slot]) {
+        if ((p.mask & free) === p.mask && least(left, p.sums, (free | open) ^ p.mask) < limit) yield* cover(minus(left, p.sums), free ^ p.mask, open, [...refs, p.ref]);
+      }
+      if ((open & (open - 1)) === 0) yield* cover(left, free ^ (1 << slot), open | (1 << slot), refs);
+    }
+
+    // Gear that fits well is found fast, because little else has to be tried; the limit widens only when too little fits
+    const wanted = sums(target);
+    const all = Math.max(1, STATS.reduce((sum, s) => sum + Math.abs(target[s]), 0));
+    const end = Date.now() + ms;
+    for (const part of [0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.3, Infinity]) {
+      const before = best;
+      best = [];
+      limit = all * part;
+      for (const _ of cover(wanted, 511, 0, [])) {
+        await job.breathe();
+        if (Date.now() > end) return best.length > 0 ? best : before;
+      }
+      if (best.length >= Math.min(count, 3)) break;
+    }
+    return best;
+  }
+
+  root.PvpEngine = { RATES, matchGear, BUFFS, ATTACK_ONLY, DEFEND_ONLY, ENHANCEMENTS, PRESETS, presetLevel, pieceStats, profileStats, createFighter, deflected, odds, best, hardestToBeat };
 })(typeof window === 'undefined' ? globalThis : window);

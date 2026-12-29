@@ -21,6 +21,7 @@ const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'publ
 const STATIC_FILES = {
     '/': { file: 'index.html', type: 'text/html; charset=utf-8', auth: true },
     '/login': { file: 'login.html', type: 'text/html; charset=utf-8', auth: false },
+    '/favicon.ico': { file: '../../arena/public/favicon.ico', type: 'image/x-icon', auth: false }, // the site's
     '/assets/app.js': { file: 'app.js', type: 'text/javascript; charset=utf-8', auth: true },
     '/assets/login.js': { file: 'login.js', type: 'text/javascript; charset=utf-8', auth: false },
     '/assets/styles.css': { file: 'styles.css', type: 'text/css; charset=utf-8', auth: false },

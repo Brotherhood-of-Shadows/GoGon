@@ -1,0 +1,251 @@
+/** Beat a Player: PvP outside the arena, with buffs and enhancements (pvp.js). Also works out what an opponent wears from the stats on their profile. */
+import {
+  CANCELLED, MAX_FORGE, STATS, calculateEffectiveSetStats, clampNumber, dataset, escapeHtml, forgeItem, formatNumber, itemsById,
+  loadBuilds, nameHtml, normalizeSetup, plusOneStats, rarityClass, settings, setupData, toResult,
+} from './arena-core.js';
+import { builtSetup, equipped, openInBuilder } from './tab-builder.js';
+
+const PVP = window.PvpEngine;
+const PVP_KEY = 'gogon_arena_pvp';
+const FULL_NAMES = { att: 'Attack', def: 'Defense', arm: 'Armor', dam: 'Damage', hp: 'Health' };
+const GAME_ORDER = ['Gloves', 'Helmet', 'Amulet', 'Weapon', 'Armor', 'Shield', 'Ring', 'Boots', 'Rune']; // as a profile shows them
+const GOOD_MATCH = 0.05; // how far off the stats may be, as a share of their sum, before the found gear is not trusted
+const form = document.getElementById('pvpForm');
+const status = document.getElementById('pvpStatus');
+const output = document.getElementById('pvpOutput');
+const groupsOf = { o: ['fight', 'optional'], m: ['gear', 'fight', 'optional'] }; // opponent: the stats you type already hold the gear buffs
+const groupBuffs = (side, group) => PVP.BUFFS[group].filter((name) => !(side === 'o' ? PVP.ATTACK_ONLY : PVP.DEFEND_ONLY).includes(name));
+const buffsOf = (side) => groupsOf[side].flatMap((group) => groupBuffs(side, group));
+const setPieces = new Set(dataset.sets.flatMap((s) => s.pieces));
+const sum = (stats) => STATS.reduce((total, s) => total + stats[s], 0);
+const byStat = (value) => Object.fromEntries(STATS.map((s) => [s, value(s)]));
+let latestRun = 0;
+let shownSetups = []; // what "Open in builder" opens
+
+// --- The form ---
+const numberOf = (name, max) => clampNumber(form.elements[name].value, 0, max, 0);
+const statsOf = (prefix) => byStat((s) => numberOf(`${prefix}_${s}`, 1e7));
+const levelsOf = (side) => Object.fromEntries(buffsOf(side).map((name) => [name, numberOf(`${side}:${name}`, 5000)]));
+const presetOf = (side, name, preset = form.elements[`${side}_preset`].value) => PVP.presetLevel(preset, name, dataset.potions, form.elements[`${side}_distil`].checked);
+const gearLevels = (side, preset) => Object.fromEntries(PVP.BUFFS.gear.map((name) => [name, presetOf(side, name, preset)]));
+
+function buildForm() {
+  const input = (name, value = '') => `<input type="number" name="${escapeHtml(name)}" min="0" value="${value}" />`;
+  const icon = (name) => `<img src="https://cdn2.fallensword.com/skills/${dataset.buffIds[name]}.png" alt="" width="25" height="25" loading="lazy" referrerpolicy="no-referrer" />`;
+  const groups = { gear: 'Buffs on your stats', fight: 'Buffs in the fight', optional: 'Buffs with a downside or a condition (off unless you use them)' };
+  document.getElementById('pvpStats_o').innerHTML = STATS.map((s) => `
+    <div class="profile-stat"><label for="o_${s}">${FULL_NAMES[s]}</label><input type="number" id="o_${s}" name="o_${s}" min="0" />
+      <span class="red-stat">(+<input type="number" name="r_${s}" min="0" aria-label="${FULL_NAMES[s]}, red number" />)</span></div>`).join('');
+  document.getElementById('pvpStats_m').innerHTML = STATS.map((s) => `<label class="field"><span>${FULL_NAMES[s]}</span>${input(`m_${s}`)}</label>`).join('');
+  for (const side of ['o', 'm']) {
+    document.getElementById(`pvpGuild_${side}`).innerHTML = STATS.map((s) => `<label class="field"><span>${FULL_NAMES[s]} %</span><input type="number" name="${side}_g_${s}" min="0" max="10" step="any" value="10" /></label>`).join('');
+    form.elements[`${side}_preset`].innerHTML = Object.entries(PVP.PRESETS).map(([key, label]) => `<option value="${key}">${label}</option>`).join('');
+    form.elements[`${side}_forge`].innerHTML = Array.from({ length: MAX_FORGE + 1 }, (_, level) => `<option ${level === MAX_FORGE ? 'selected' : ''}>${level}</option>`).join('');
+    document.getElementById(`pvpBuffs_${side}`).innerHTML = groupsOf[side].map((group) => `<h4>${groups[group]}</h4>
+      <div class="buff-grid">${groupBuffs(side, group).map((name) => `<label class="buff" title="${escapeHtml(name)}">${icon(name)}<span>${escapeHtml(name)}</span>${input(`${side}:${name}`)}</label>`).join('')}</div>`).join('');
+  }
+  document.getElementById('pvpEnh').innerHTML = PVP.ENHANCEMENTS.map((name, i) => `<label class="field"><span>${name}<br /><small>${i === 6 ? '+10% attack and damage' : `works ${Math.round(PVP.RATES[i] * 100)}%`} at 100</small></span>${input(`e_${i}`, 100)}</label>`).join('');
+
+  const stored = settings.load(PVP_KEY);
+  for (const field of form.elements) if (field.type === 'checkbox' && Object.keys(stored).length > 0) field.checked = stored[field.name] === 'on';
+  for (const side of ['o', 'm']) { form.elements[`${side}_preset`].value = stored[`${side}_preset`] ?? 'regular'; fillPreset(side); }
+  for (const [name, value] of Object.entries(stored)) if (form.elements[name] && form.elements[name].type !== 'checkbox') form.elements[name].value = value;
+}
+
+function fillPreset(side) {
+  for (const name of buffsOf(side)) form.elements[`${side}:${name}`].value = presetOf(side, name);
+}
+
+// --- Builds as fighters ---
+/** Someone who wears gear: { levels: their buffs, naked: their stats without gear, guild: { stat: % from guild relics }, rules: { maxLevel, hellForgeLevel } }. */
+function wearer(side, rules) {
+  return { levels: { ...gearLevels(side), ...levelsOf(side) }, naked: statsOf('m'), guild: byStat((s) => numberOf(`${side}_g_${s}`, 10)), rules };
+}
+
+/** Every worthwhile build of a wearer as a PvP fighter. */
+async function candidatesOf(who, job) {
+  job.progress('Combining sets into builds');
+  // shortcut: builds are thinned out on the five stats alone, so one that is only good for its enhancements can be missed
+  const builds = await loadBuilds(who.rules, null, job, who.levels);
+  return builds.map((build) => fighterOf(build, who));
+}
+
+function fighterOf(build, { levels, naked, guild, rules }) {
+  const sets = build.refs.filter((ref) => ref.set).map((ref) => ref.set);
+  const items = [...sets.flatMap((s) => s.pieces), ...build.refs.filter((ref) => ref.item).map(({ item }) => itemsById.get(item.id) ?? item)];
+  const itemLevels = items.map((it) => it.level);
+  const bonusOf = (list) => byStat((s) => list.reduce((total, set) => total + set.bonus[s], 0));
+  const count = (rarity) => items.filter((it) => it.rarity === rarity).length;
+  const profile = PVP.profileStats({ totals: build.totals, bonus: bonusOf(sets), eliteBonus: bonusOf(sets.filter((s) => s.rarity === 'Super Elite')), sets: sets.length,
+    allSet: items.every((it) => setPieces.has(it)), complete: build.refs.every((ref) => ref.set), epic: count('Epic'), common: count('Common'), close: Math.max(...itemLevels) - Math.min(...itemLevels) <= 25 }, naked, levels, guild);
+  const enh = PVP.ENHANCEMENTS.map((_, i) => [...items, ...sets].reduce((total, it) => total + (it.enh?.[i] ?? 0), 0));
+  return { build, profile, enh, fighter: PVP.createFighter(profile, enh, levels), total: sum(profile), rules };
+}
+
+/** The same sets and items with the wearer's buffs on every piece. forgeOf(slot): its Hell Forge level. */
+function withBuffs(refs, levels, forgeOf) {
+  const worn = refs.flatMap((ref) => (ref.set ? ref.set.pieces : [itemsById.get(ref.item.id) ?? ref.item]));
+  const pieces = worn.map((it) => (Number.isInteger(it.id) ? PVP.pieceStats(it, forgeItem(it, forgeOf(it.slot)), levels) : it)); // a typed item is used as it is
+  return { refs, totals: byStat((s) => [...refs.map((ref) => ref.set?.bonus ?? { [s]: 0 }), ...pieces].reduce((total, stats) => total + stats[s], 0)) };
+}
+
+/** What is worn in Build My Own as a PvP fighter, or null. */
+function builderFighter(me) {
+  const setup = builtSetup(me.rules);
+  if (!setup) return null;
+  const refs = [...setup.sets.map((set) => ({ set })), ...Object.values(setup.customItemsBySlot).map((item) => ({ item }))];
+  return { ...fighterOf(withBuffs(refs, me.levels, (slot) => equipped.get(slot).forge), me), setup };
+}
+
+/** A candidate's setup, ready to show, and the red numbers it gives: { ...candidate, setup, red }. */
+function shown(candidate, { naked }) {
+  const setup = candidate.setup ?? normalizeSetup({ ...setupData(toResult(candidate.build, candidate.rules)), name: 'PvP' });
+  return { ...candidate, setup, red: byStat((s) => candidate.profile[s] - setup.totals[s] - naked[s]) };
+}
+
+// --- What the opponent wears ---
+/** The gear that comes closest to a profile: up to three of { ...shown(), off }, where off is the share of the stats that does not fit. */
+async function findGear(profile, red, them, job) {
+  job.progress('Working out what they wear');
+  const { maxLevel, hellForgeLevel } = them.rules;
+  // Without the red numbers and the points a player has of their own, only sets and items are left
+  const target = byStat((s) => profile[s] - red[s] - them.naked[s]);
+  const piecesFrom = (minLevel) => [
+    ...dataset.sets.filter((s) => s.level <= maxLevel && s.level >= minLevel).map((set) => ({ mask: set.mask, totals: calculateEffectiveSetStats(set, hellForgeLevel), ref: { set } })),
+    ...dataset.items.filter((it) => it.level <= maxLevel && it.level >= minLevel).map((it) => { const item = plusOneStats({ id: `catalog_${it.id}` }, hellForgeLevel); return { mask: 1 << dataset.slots.indexOf(it.slot), totals: item, ref: { item } }; }),
+  ];
+  const all = Math.max(1, sum(target));
+  // Players wear gear near their level. Among all levels many combinations have nearly the same stats, so those come second
+  let found = await PVP.matchGear(piecesFrom(maxLevel * 0.8), target, job);
+  if (!(found[0]?.off / all <= GOOD_MATCH)) {
+    const wider = await PVP.matchGear(piecesFrom(0), target, job);
+    if (wider[0] && !(found[0]?.off <= wider[0].off)) found = wider;
+  }
+  const apart = (a, b) => STATS.reduce((total, s) => total + Math.abs(a[s] - b[s]), 0) / all;
+  return found.map(({ refs, off }) => ({ ...shown(fighterOf(withBuffs(refs, them.levels, () => hellForgeLevel), them), them), off: off / all }))
+    // The red numbers depend on buffs we can only guess, so they just decide between gear that fits about as well
+    .sort((a, b) => (a.off + apart(a.red, red) / 10) - (b.off + apart(b.red, red) / 10)).slice(0, 3);
+}
+
+/** The preset whose buffs explain the red numbers best on this gear. */
+function closestPreset(gear, red, them) {
+  const apart = (preset) => {
+    const levels = { ...them.levels, ...gearLevels('o', preset) };
+    const other = shown(fighterOf(withBuffs(gear.build.refs, levels, () => them.rules.hellForgeLevel), { ...them, levels }), them);
+    return STATS.reduce((total, s) => total + Math.abs(other.red[s] - red[s]), 0);
+  };
+  return Object.keys(PVP.PRESETS).map((preset) => [apart(preset), preset]).sort(([a], [b]) => a - b)[0][1];
+}
+
+// --- Running ---
+async function run(hardest) {
+  const thisRun = ++latestRun;
+  let paused = Date.now();
+  const job = {
+    check() { if (thisRun !== latestRun) throw CANCELLED; },
+    progress(message) { status.textContent = `${message}…`; },
+    async breathe() {
+      if (Date.now() - paused < 40) return;
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+      job.check();
+      paused = Date.now();
+    },
+  };
+  output.replaceChildren();
+  try {
+    const myLevel = clampNumber(form.elements.m_level.value, 1, 10000, null);
+    if (myLevel === null) { status.textContent = 'Enter your max equip level first.'; return; }
+    const me = wearer('m', { maxLevel: myLevel, hellForgeLevel: Number(form.elements.m_forge.value) });
+    const them = wearer('o', { maxLevel: clampNumber(form.elements.o_level.value, 1, 10000, myLevel), hellForgeLevel: Number(form.elements.o_forge.value) });
+    const [profile, red] = [statsOf('o'), statsOf('r')];
+    if (!hardest && sum(profile) === 0) { status.textContent = 'Type the opponent\'s stats first. If they are hidden, use "Find the hardest set to beat" for the worst case.'; return; }
+    if (!hardest && STATS.some((s) => red[s] > profile[s])) { status.textContent = 'A red number is larger than its stat. Check the opponent\'s stats.'; return; }
+
+    const attackers = await candidatesOf(me, job);
+    if (attackers.length === 0) throw new Error('no sets exist at this level');
+    let gear = [];
+    let target;
+    if (hardest) {
+      const { defender } = await PVP.hardestToBeat(attackers, await candidatesOf(them, job), job);
+      gear = [shown(defender, them)];
+      target = defender.fighter;
+    } else {
+      gear = await findGear(profile, red, them, job);
+      const trusted = form.elements.o_found.checked && gear[0]?.off <= GOOD_MATCH;
+      target = PVP.createFighter(profile, trusted ? gear[0].enh : PVP.ENHANCEMENTS.map((_, i) => numberOf(`e_${i}`, 1000)), levelsOf('o'));
+    }
+    job.progress('Finding the best sets against it');
+    const best = await PVP.best(attackers, ({ fighter }, trials) => { const { win, none } = PVP.odds(fighter, target, trials); return win + none / 1000; }, job);
+    const result = (candidate) => ({ ...shown(candidate, me), ...PVP.odds(candidate.fighter, target, 4000) });
+    const own = builderFighter(me);
+    render({ hardest, gear, red, them, results: best.map(result).sort((a, b) => b.win - a.win), own: own && result(own), deflected: PVP.deflected(best[0].fighter, target) });
+    status.textContent = '';
+  } catch (error) {
+    if (error === CANCELLED) return;
+    console.error(error);
+    status.textContent = `Calculation failed: ${error.message}`;
+  }
+}
+
+// --- Results ---
+const pct = (value) => `${(value * 100).toFixed(0)}%`;
+
+/** The nine slots as a profile shows them, with the Hell Forge of each item. */
+function gearHtml(setup) {
+  const worn = new Map([...setup.sets.flatMap((s) => s.pieces), ...Object.values(setup.customItemsBySlot)].map((it) => [it.slot, it]));
+  return `<div class="gear">${GAME_ORDER.map((slot) => {
+    const item = worn.get(slot);
+    if (!item) return `<div class="gear-slot"><span class="muted">${slot}</span></div>`;
+    const known = Number.isInteger(item.id) ? item : itemsById.get(item.id);
+    const forge = setup.forgeBySlot[slot] ?? setup.rulesSnapshot.hellForgeLevel;
+    const name = `${item.name} (level ${item.level} ${slot})`;
+    return `<div class="gear-slot ${escapeHtml(rarityClass((known ?? item).rarity))}" title="${escapeHtml(name)}">
+      ${known ? `<img src="https://cdn2.fallensword.com/items/${known.id}.gif" alt="${escapeHtml(name)}" referrerpolicy="no-referrer" />
+      <span class="gear-forge" aria-label="Hell Forge ${forge}">${'◆'.repeat(forge)}</span>` : `<span>${escapeHtml(item.name)}</span>`}</div>`;
+  }).join('')}</div>`;
+}
+
+function cardHtml({ setup, profile, red, enh, win, none }, title, note = '') {
+  const names = [...setup.sets, ...Object.values(setup.customItemsBySlot)].map((it) => `<li>${nameHtml(itemsById.get(it.id) ?? it)} <span class="muted">${it.level}</span></li>`).join('');
+  const works = PVP.ENHANCEMENTS.map((name, i) => (enh[i] > 0 ? `${name} ${enh[i]}` : '')).filter(Boolean).join(', ');
+  return `<article class="setup-card pvp-card">
+    <h4>${title}</h4>${win === undefined ? '' : `<p><strong class="pvp-win">${pct(win)}</strong> wins <span class="muted">${pct(none)} unresolved</span></p>`}${note}
+    <div class="pvp-worn">${gearHtml(setup)}<ul>${names}</ul></div>
+    <dl class="profile">${STATS.map((s) => `<div><dt>${FULL_NAMES[s]}</dt><dd>${formatNumber(profile[s])} <span class="red-stat">(+${formatNumber(red[s])})</span></dd></div>`).join('')}</dl>
+    ${works ? `<p class="muted">Enhancements: ${works}</p>` : ''}
+    <button type="button" class="btn btn-secondary btn-sm" data-pvp-open="${shownSetups.push(setup) - 1}">Open in builder</button></article>`;
+}
+
+function opponentHtml({ hardest, gear, red, them }) {
+  if (gear.length === 0) return '<p>No sets or items at their level come near these stats. Check their level.</p>';
+  if (hardest) return `<div class="pvp-cards">${cardHtml(gear[0], 'The hardest set found')}</div>`;
+  const [first] = gear;
+  const fits = first.off <= GOOD_MATCH;
+  const preset = closestPreset(first, red, them);
+  const chosen = form.elements.o_preset.value;
+  return `<h3>${fits ? 'What they probably wear' : 'What they wear is not clear'}</h3>
+    <p class="muted">${fits ? 'The gear whose stats, without the red numbers, come closest to their profile.' : 'No gear fits these stats well. Their level, Hell Forge or red numbers may differ, or their items are not fully crafted. These come closest.'}
+      The red numbers here are what the buffs you chose would give; compare them with their profile.${sum(red) > 0 && preset !== chosen ? ` <strong>"${escapeHtml(PVP.PRESETS[preset])}" fits their red numbers better.</strong>` : ''}</p>
+    <div class="pvp-cards">${gear.map((g, i) => cardHtml(g, i === 0 ? 'Closest' : `Also possible #${i + 1}`, `<p>Fits <strong>${(Math.max(0, 1 - g.off) * 100).toFixed(1)}%</strong></p>`)).join('')}</div>`;
+}
+
+function render({ hardest, gear, red, them, results, own, deflected }) {
+  shownSetups = [];
+  const [best] = results;
+  const verdict = hardest ? `Even the best answer to it wins only ${pct(best.win)} of attacks`
+    : best.win >= 0.55 ? `You can beat this player: the best set wins ${pct(best.win)} of attacks` : best.win > 0 ? `This is a hard fight: the best set wins ${pct(best.win)} of attacks` : 'No set at your level beats this player with these buffs';
+  output.innerHTML = `${opponentHtml({ hardest, gear, red, them })}
+    <h3>${verdict}</h3>
+    <div class="pvp-cards">${results.map((r, i) => cardHtml(r, `#${i + 1}`)).join('')}${own ? cardHtml(own, 'Build My Own') : ''}</div>
+    <p class="muted">Stats are as your profile would show them with these buffs. "Unresolved" means nobody won after 50 rounds, or their Deflect stopped the attack. Both count as a failed attack.${deflected > 0 ? ` Their Deflect alone stops ${pct(deflected)} of attacks, whatever you wear.` : ''}</p>`;
+}
+
+// --- Events ---
+buildForm();
+form.addEventListener('submit', (e) => { e.preventDefault(); run(false); });
+document.getElementById('pvpHardest').addEventListener('click', () => run(true));
+form.addEventListener('change', (e) => {
+  if (/^[om]_(preset|distil)$/.test(e.target.name)) fillPreset(e.target.name[0]);
+  settings.save(PVP_KEY, Object.fromEntries(new FormData(form)));
+});
+output.addEventListener('click', (e) => { if (e.target.dataset.pvpOpen) openInBuilder(shownSetups[Number(e.target.dataset.pvpOpen)]); });

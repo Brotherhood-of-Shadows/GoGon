@@ -48,6 +48,7 @@ test('without a session only the login page is served', async () => {
         assert.match(page.text, /login\.js/);
         assert.doesNotMatch(page.text, /(app|site)\.js/);
     }
+    assert.deepEqual([(await call('GET', '/favicon.ico')).status], [200], 'the login page has the icon too');
     for (const path of ['/app.js', '/guide.js', '/api/me', '/api/catalog', '/api/chests', '/api/guide/item', '/api/guide/item/1', '/api/setups', '/api/results', '/api/accounts']) assert.equal((await call('GET', path)).status, 401, path);
 });
 

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../../arena/public/pvp.js';
 
-const { presetLevel, pieceStats, profileStats, createFighter, odds, hardestToBeat } = globalThis.PvpEngine;
+const { presetLevel, pieceStats, profileStats, createFighter, odds, hardestToBeat, matchGear } = globalThis.PvpEngine;
 const stats = (att, def, arm, dam, hp) => ({ att, def, arm, dam, hp });
 const fighter = (profile, levels = {}, enh = []) => createFighter(profile, enh, levels);
 const pick = ({ att, def, arm, dam, hp }) => [att, def, arm, dam, hp];
@@ -11,6 +11,45 @@ const pick = ({ att, def, arm, dam, hp }) => [att, def, arm, dam, hp];
 test('presets: composed and potion levels, capped buffs, and trades left off', () => {
   assert.deepEqual(['regular', 'high', 'composed', 'potions'].map((p) => presetLevel(p, 'Flinch', { Flinch: 500 })), [175, 209, 400, 500]);
   assert.deepEqual([presetLevel('composed', 'Dark Curse'), presetLevel('high', 'Deflect'), presetLevel('potions', 'Entrench')], [175, 175, 0]);
+});
+
+test('Distil makes only potions stronger, and composed potions can go with 209 for the rest', () => {
+  const both = (preset, name, potions) => [presetLevel(preset, name, potions), presetLevel(preset, name, potions, true)];
+  assert.deepEqual(both('composedHigh', 'Sanctuary'), [400, 460]);
+  assert.deepEqual(both('composedHigh', 'Rage'), [209, 209]);
+  assert.deepEqual(both('potions', 'Rage', { Rage: 300 }), [300, 345]);
+  assert.deepEqual(both('potions', 'Deflect', { Deflect: 300 }), [175, 175], 'the highest level this buff can have');
+});
+
+test('guild relics add their share of each stat without buffs', () => {
+  const none = stats(0, 0, 0, 0, 0);
+  const gear = { totals: stats(900, 1000, 0, 0, 0), bonus: none, eliteBonus: none, epic: 0, common: 0, complete: false, sets: 0, allSet: false, close: false };
+  assert.deepEqual(profileStats(gear, stats(100, 0, 0, 0, 10), { Rage: 100 }, { att: 10, hp: 10 }), stats(1120, 1000, 0, 0, 11));
+});
+
+test('matchGear finds the same gear as trying everything', async () => {
+  let seed = 5;
+  const random = (n) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return Math.floor((seed / 2 ** 32) * n); };
+  const piece = (mask, size) => ({ mask, totals: stats(...Array.from({ length: 5 }, () => (random(4) === 0 ? -random(9) : random(size)))) });
+  const pieces = [0b111, 0b111, 0b111000, 0b111000, 0b1010000, 0b111000000, 0b110000000, 0b1100, 0b1111000000 & 511, 0b11].map((mask) => piece(mask, 300));
+  for (let slot = 0; slot < 9; slot++) for (let i = 0; i < 4; i++) pieces.push(piece(1 << slot, 100));
+  pieces.forEach((p, id) => { p.ref = id; });
+  const single = (mask) => (mask & (mask - 1)) === 0;
+  const total = (refs, s) => refs.reduce((sum, id) => sum + pieces[id].totals[s], 0);
+  const every = [];
+  (function add(free, refs, singles) {
+    if (free === 0) { every.push(refs); return; }
+    for (const p of pieces) if ((p.mask & free & -free) && (p.mask & free) === p.mask && singles + single(p.mask) <= 2) add(free ^ p.mask, [...refs, p.ref], singles + single(p.mask));
+  }(511, [], 0));
+  assert.ok(every.length > 50);
+  for (let round = 0; round < 20; round++) {
+    const target = stats(...Array.from({ length: 5 }, () => random(900)));
+    const off = (refs) => Object.keys(target).reduce((sum, s) => sum + Math.abs(total(refs, s) - target[s]), 0);
+    const found = await matchGear(pieces, target, { breathe() {} }, 5);
+    assert.ok(found.length >= 3);
+    assert.deepEqual(found.map((f) => f.off), every.map(off).sort((a, b) => a - b).slice(0, found.length));
+    assert.deepEqual(found.map((f) => off(f.refs)), found.map((f) => f.off));
+  }
 });
 
 test('buffs add up: item, sets worn, then the fight', () => {
