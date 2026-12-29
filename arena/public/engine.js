@@ -53,6 +53,9 @@
     return totals;
   }
 
+  /** The sets worn completely, so with their bonus. `ids` is a Set of equipped item ids. */
+  const completeSets = (sets, ids) => sets.filter((s) => s.pieces.every((p) => ids.has(p.id)));
+
   // --- Combat ---
   const rollVariance = () => 1.01 + Math.random() * 0.04; // +1% to +5%, rolled once per fight
 
@@ -585,7 +588,7 @@
   }
 
   const api = {
-    STATS, MOVE, clampNumber, forgeItem, calculateEffectiveSetStats, simulateSingleFight, resolveMove, createFighter, computeWinRate, winRateAgainst,
+    STATS, MOVE, clampNumber, forgeItem, calculateEffectiveSetStats, completeSets, simulateSingleFight, resolveMove, createFighter, computeWinRate, winRateAgainst,
     computeNashEquilibrium1v1, enumerateBuilds, isMoveAllowed, dropDominated, pickBest, findBestBuilds, solveMeta,
   };
   root.ArenaEngine = api;

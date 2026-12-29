@@ -13,9 +13,12 @@
   const SKIPPED_SETS_KEY = 'fallensword_arena_skipped_sets'; // shared by both arenas, like the +1 items
 
   const {
-    STATS, MOVE, clampNumber, forgeItem, calculateEffectiveSetStats, simulateSingleFight, computeWinRate,
+    STATS, MOVE, clampNumber, forgeItem, calculateEffectiveSetStats, completeSets, simulateSingleFight, computeWinRate,
     computeNashEquilibrium1v1, enumerateBuilds, isMoveAllowed, findBestBuilds, solveMeta,
   } = window.ArenaEngine;
+  const RANGES_KEY = 'fallensword_arena_level_ranges';
+  const RANGE_INPUTS = ['minEquipLevelInput', 'maxEquipLevelInput', 'explorerMinLevelInput', 'explorerMaxLevelInput'];
+  const RESULTS_KEY = `fallensword_arena_results_v1_${ARENA}`; // raise the version when engine.js calculates differently
   const MATCHUP_TRIALS = 300;
   const STAT_LABELS = { att: 'Att', def: 'Def', arm: 'Arm', dam: 'Dam', hp: 'HP' };
   const CANCELLED = new Error('A newer calculation replaced this one');
@@ -27,6 +30,8 @@
     showStatus(`Could not load the item list: ${error.message}`, false);
     return;
   }
+  // Changes when the item list does, so stored results never outlive it
+  const catalogHash = [...JSON.stringify([dataset.items, dataset.sets])].reduce((hash, c) => (Math.imul(hash, 31) + c.charCodeAt(0)) | 0, 0);
   const itemsById = new Map(dataset.items.map((it) => [`catalog_${it.id}`, it]));
   // Set totals here include the perfect craft but no Hell Forge
   dataset.sets = dataset.sets.map((s) => {
@@ -42,7 +47,9 @@
   let latestOptimizerResults = [];
   let currentMeta = null; // { opponents: [{ setup, share, name }], bestCounter }
   let latestRun = 0;
-  const metaCache = new Map(); // rules -> meta, so switching back is instant
+  let storedResults = loadFromStorage(RESULTS_KEY, []); // [key, value], last used first: a refresh or known rules calculate nothing
+  const equipped = new Map(); // Build My Own: slot -> item
+  let builderMoves = WITH_MOVES ? new Array(10).fill(MOVE.BASIC) : null;
   const buildsCache = new Map(); // gear rules -> builds
   let latestGeneratedLobbies = [];
   let savedSetups = [];
@@ -117,6 +124,17 @@
     }
   }
 
+  function recall(key) {
+    const found = storedResults.find(([k]) => k === key);
+    // Moved to the front, so opponents in use are never the ones dropped
+    if (found) storedResults = [found, ...storedResults.filter((entry) => entry !== found)];
+    return found?.[1];
+  }
+  function remember(key, value) {
+    storedResults = [[key, value], ...storedResults.filter(([k]) => k !== key)].slice(0, 20);
+    saveToStorage(RESULTS_KEY, storedResults);
+  }
+
   function readPlayerCount() {
     return Math.floor(clampNumber(document.getElementById('tourneyPlayersInput').value, 8, 16, 8));
   }
@@ -143,7 +161,7 @@
 
   // Set stats always come from the catalog and totals are recomputed, so a file can never supply inconsistent numbers
   function normalizeSetup(raw) {
-    if (!raw || typeof raw.name !== 'string' || !raw.name.trim() || !Array.isArray(raw.sets) || raw.sets.length === 0) return null;
+    if (!raw || typeof raw.name !== 'string' || !raw.name.trim() || !Array.isArray(raw.sets)) return null;
     // A setup belongs to one arena only
     const moves = normalizeMoves(raw.moves);
     if (WITH_MOVES ? !moves : Array.isArray(raw.moves)) return null;
@@ -155,7 +173,7 @@
     }
     const openSlots = dataset.slots.filter((_, i) => (mask & (1 << i)) === 0);
     const rulesSnapshot = {
-      maxLevel: clampNumber(raw.rulesSnapshot?.maxLevel, 1, 10000, 4640),
+      maxLevel: clampNumber(raw.rulesSnapshot?.maxLevel, 1, 10000, Math.max(1, ...sets.map((s) => s.level))),
       hellForgeLevel: Math.floor(clampNumber(raw.rulesSnapshot?.hellForgeLevel, 0, 5, 5)),
     };
     const customItemsBySlot = {};
@@ -163,6 +181,7 @@
       const item = normalizeItem(raw.customItemsBySlot?.[slotName]);
       if (item && item.slot === slotName) customItemsBySlot[slotName] = plusOneStats(item, rulesSnapshot.hellForgeLevel);
     }
+    if (sets.length === 0 && Object.keys(customItemsBySlot).length === 0) return null;
     return {
       id: String(raw.id || ''),
       number: raw.number ?? null,
@@ -177,6 +196,7 @@
       sets,
       totals: sumSetupStats(sets, rulesSnapshot.hellForgeLevel, customItemsBySlot),
       rulesSnapshot,
+      predicted: clampNumber(raw.predicted, 0, 100, null),
     };
   }
 
@@ -291,12 +311,21 @@
     latestRun++; // stops a calculation that is already out of date
     showStatus('Calculating…', true);
     scheduleRecalculate.timerId = setTimeout(recalculate, 400);
+    renderBuilder();
   }
 
   function showStatus(message, busy) {
     const status = document.getElementById('resultsMeta');
     status.textContent = message;
     document.getElementById('optimizerResults').setAttribute('aria-busy', String(busy));
+  }
+
+  function clearResults(message) {
+    currentMeta = null;
+    latestOptimizerResults = [];
+    for (const id of ['metaTableBody', 'metaNote', 'optimizerResultsContainer']) document.getElementById(id).textContent = '';
+    showStatus(message, false);
+    renderBuilder();
   }
 
   async function recalculate() {
@@ -307,9 +336,30 @@
     };
     try {
       const rules = readRulesFromForm();
+      if (rules.maxLevel === null) return clearResults('Enter your max equip level to start.');
       const arena = getArena();
       const meta = await loadMeta(rules, arena, job);
+      const { results, matching } = await loadResults(rules, meta, arena, job);
 
+      currentMeta = meta;
+      latestOptimizerResults = results;
+      const kind = rules.focus.length > 0 ? rules.focus.map((s) => STAT_LABELS[s]).join(' + ') : 'overall';
+      document.getElementById('resultsHeading').textContent = `Best ${kind} builds, level ${rules.maxLevel}, ${WITH_MOVES ? 'With Moves arena' : 'No Moves arena'}`;
+      showStatus(`${results.length} shown from ${formatNumber(matching)} matching builds, ranked by win chance against the ${meta.opponents.length} strongest opponents below.${WITH_MOVES ? '' : ' These opponents are the best there are, so about 50% is already excellent.'}`, false);
+      renderMeta();
+      renderOptimizerCards();
+      renderBuilder();
+    } catch (error) {
+      if (error === CANCELLED) return;
+      console.error(error);
+      clearResults(`Calculation failed: ${error.message}`);
+    }
+  }
+
+  /** Your best builds against `meta`: { results, matching }, stored in this browser. */
+  async function loadResults(rules, meta, arena, job) {
+    const key = JSON.stringify([meta.id, rules, plusOneItems], (_, value) => (value instanceof Set ? [...value] : value));
+    if (!recall(key)) {
       job.progress('Finding your builds');
       const mine = await loadBuilds(rules, rules, job);
       const others = STATS.filter((s) => !rules.focus.includes(s));
@@ -329,23 +379,16 @@
         results.sort((a, b) => averageWinPct(b) - averageWinPct(a));
       }
 
-      currentMeta = meta;
-      latestOptimizerResults = results;
-      const kind = rules.focus.length > 0 ? rules.focus.map((s) => STAT_LABELS[s]).join(' + ') : 'overall';
-      document.getElementById('resultsHeading').textContent = `Best ${kind} builds, level ${rules.maxLevel}, ${WITH_MOVES ? 'With Moves arena' : 'No Moves arena'}`;
-      showStatus(`${results.length} shown from ${formatNumber(wanted.length)} matching builds, ranked by win chance against the ${meta.opponents.length} strongest opponents below.${WITH_MOVES ? '' : ' These opponents are the best there are, so about 50% is already excellent.'}`, false);
-      renderMeta();
-      renderOptimizerCards();
-    } catch (error) {
-      if (error === CANCELLED) return;
-      console.error(error);
-      currentMeta = null;
-      latestOptimizerResults = [];
-      document.getElementById('metaTableBody').innerHTML = '';
-      document.getElementById('metaNote').textContent = '';
-      document.getElementById('optimizerResultsContainer').innerHTML = '';
-      showStatus(`Calculation failed: ${error.message}`, false);
+      remember(key, { matching: wanted.length, results: results.map((r) => ({ setup: setupData(r), winPcts: r.matchups.map((m) => m.winPct) })) });
     }
+    const stored = recall(key);
+    return {
+      matching: stored.matching,
+      results: stored.results.map(({ setup, winPcts }) => {
+        const result = normalizeSetup({ ...setup, name: 'Result' });
+        return { ...result, autoItemsBySlot: { ...result.customItemsBySlot }, matchups: meta.opponents.map((o, i) => ({ ...o, winPct: winPcts[i] })) };
+      }),
+    };
   }
 
   function matchesStyle(totals, style) {
@@ -357,22 +400,22 @@
 
   /** Opponents can use any set, so your own filters (rarity, skipped sets, +1 items) don't apply to them. */
   async function loadMeta(rules, arena, job) {
-    const key = JSON.stringify([rules.maxLevel, rules.hellForgeLevel, arena]);
-    if (!metaCache.has(key)) {
+    const key = JSON.stringify([catalogHash, rules.maxLevel, rules.hellForgeLevel, arena]);
+    if (!recall(key)) {
       job.progress('Combining sets into builds');
       const builds = await loadBuilds(rules, null, job);
       if (builds.length === 0) throw new Error('no sets exist at this level');
       const { opponents, bestCounter } = await solveMeta(builds, WITH_MOVES ? dataset.moves.map((m) => m.id) : null, arena, job, WITH_MOVES ? 30000 : 12000);
-      metaCache.set(key, {
-        bestCounter,
-        opponents: opponents.map(({ setup, share }, i) => ({
-          share,
-          setup: { ...toResult(setup, rules), shuffleMoves: WITH_MOVES },
-          name: `#${i + 1} ${describeStats(setup.totals)}`,
-        })),
-      });
+      remember(key, { id: Date.now(), bestCounter, opponents: opponents.map(({ setup, share }) => ({ share, setup: setupData(toResult(setup, rules)) })) });
     }
-    return metaCache.get(key);
+    const stored = recall(key);
+    return {
+      ...stored,
+      opponents: stored.opponents.map(({ share, setup }, i) => {
+        const name = `#${i + 1} ${describeStats(normalizeSetup({ ...setup, name: 'Opponent' }).totals)}`;
+        return { share, name, setup: { ...normalizeSetup({ ...setup, name }), shuffleMoves: WITH_MOVES } };
+      }),
+    };
   }
 
   async function loadBuilds(rules, filters, job) {
@@ -466,7 +509,7 @@
       </div>`;
     return `
       <div class="matchups">
-        <div class="muted">Win chance against the ${shown.length} most common strong opponents (numbered as in the list above):</div>
+        <div class="muted">Win chance against the ${shown.length} most common strong opponents (numbered as in the Setup Optimizer tab):</div>
         ${row('Beats', 'text-ok', shown.filter((m) => m.winPct > 55))}
         ${row('Even with', 'muted', shown.filter((m) => m.winPct >= 45 && m.winPct <= 55))}
         ${row('Loses to', 'text-warn', shown.filter((m) => m.winPct < 45))}
@@ -515,11 +558,15 @@
     showToast(wanted.length > 0 ? `Saved ${wanted.length} setups.` : 'Already saved.');
   }
 
+  /** What is stored of a setup: totals are always worked out again by normalizeSetup(). */
+  const setupData = (s) => ({ sets: s.sets.map(({ name }) => ({ name })), customItemsBySlot: s.customItemsBySlot, moves: s.moves, rulesSnapshot: s.rulesSnapshot });
+
   /** Stores setups in the account; the server numbers them. */
   async function saveSetups(setups) {
     const rows = await api('POST', 'setups', { setups: setups.map((s) => ({
       name: s.name.trim().slice(0, 90), arena: ARENA,
-      data: { sets: s.sets.map(({ name }) => ({ name })), customItemsBySlot: s.customItemsBySlot, moves: s.moves, rulesSnapshot: s.rulesSnapshot },
+      // The win chance shown when saving, to compare with the real results in Arena History
+      data: { ...setupData(s), predicted: s.matchups ? averageWinPct(s) : s.predicted },
     })) });
     savedSetups.unshift(...rows.map(setupFromRow).filter(Boolean).reverse());
     tournamentFieldValues.clear();
@@ -569,7 +616,7 @@
           ${STATS.map((s) => `<td>${formatNumber(it[s])}</td>`).join('')}
           <td><button type="button" class="btn btn-primary btn-sm" data-pick="${escapeHtml(it.id)}">Choose</button></td></tr>`).join('');
     };
-    document.getElementById('pickerTitle').textContent = `Choose a +1 ${slot}, up to level ${maxLevel}`;
+    document.getElementById('pickerTitle').textContent = `Choose a ${slot}, up to level ${maxLevel}`;
     document.getElementById('pickerFilterSlot').innerHTML = filterBar('picker', { rarity: true });
     document.getElementById('pickerFilters').addEventListener('input', render);
     pickItem = (id) => { const { stats, ...item } = entries.find((it) => it.id === id); onPick(item); };
@@ -748,7 +795,7 @@
     });
 
     return {
-      maxLevel: clampNumber(document.getElementById('maxEquipLevelInput').value, 1, 10000, 4640),
+      maxLevel: clampNumber(document.getElementById('maxEquipLevelInput').value, 1, 10000, null),
       minLevel: clampNumber(document.getElementById('minEquipLevelInput').value, 1, 10000, 1),
       style: WITH_MOVES ? 'any' : document.getElementById('styleSelect').value,
       focus: Array.from(document.querySelectorAll('#focusStatsGroup input:checked'), (cb) => cb.value),
@@ -888,6 +935,56 @@
         </article>
       `;
     }).join('');
+  }
+
+  // --- Build My Own ---
+  function equipSet(name) {
+    const set = setsByName.get(nameKey(name));
+    if (!set) return showToast(`No set is called "${name}".`);
+    for (const piece of set.pieces) equipped.set(piece.slot, plusOneStats({ id: `catalog_${piece.id}` }, 0));
+    document.getElementById('builderSetInput').value = '';
+    renderBuilder();
+  }
+
+  /** The equipped items as a setup, with its win chances once the opponents for these rules are known; null when empty. */
+  function builtSetup({ maxLevel, hellForgeLevel }) {
+    const sets = completeSets(dataset.sets, new Set([...equipped.values()].filter((it) => itemsById.has(it.id)).map((it) => itemsById.get(it.id).id)));
+    const inSet = new Set(sets.flatMap((s) => s.slots));
+    const setup = normalizeSetup({ name: 'My build', sets, moves: builderMoves, rulesSnapshot: { maxLevel, hellForgeLevel },
+      customItemsBySlot: Object.fromEntries([...equipped].filter(([slot]) => !inSet.has(slot))) });
+    const metaRules = currentMeta?.opponents[0].setup.rulesSnapshot;
+    const ready = metaRules?.maxLevel === maxLevel && metaRules.hellForgeLevel === hellForgeLevel && [...equipped.values()].every((it) => it.level <= maxLevel);
+    return setup && ready ? { ...setup, matchups: computeMatchups(setup, currentMeta.opponents, getArena()) } : setup;
+  }
+
+  function renderBuilder() {
+    const rules = readRulesFromForm();
+    const setup = builtSetup(rules);
+    const tooHigh = [...equipped.values()].filter((it) => it.level > (rules.maxLevel ?? Infinity));
+    const status = !setup ? 'Nothing equipped yet.'
+      : rules.maxLevel === null ? 'Enter your max equip level in the Setup Optimizer tab to see win chances.'
+        : tooHigh.length > 0 ? `Above your max level ${rules.maxLevel}: ${tooHigh.map((it) => `${it.name} (${it.level})`).join(', ')}.`
+          : setup.matchups ? `Wins ${averageWinPct(setup).toFixed(0)}% overall against the strongest level ${rules.maxLevel} opponents` : 'Calculating the strongest opponents…';
+    document.getElementById('builderSetList').innerHTML = dataset.sets.filter((s) => s.level <= (rules.maxLevel ?? Infinity))
+      .map((s) => `<option value="${escapeHtml(s.name)}">Level ${s.level}, ${escapeHtml(s.slots.join(', '))}</option>`).join('');
+    document.getElementById('builderView').innerHTML = `
+      <div class="setup-card-top">
+        <strong role="status">${escapeHtml(status)}</strong>
+        ${setup?.matchups ? '<button class="btn btn-primary btn-sm" data-builder-save>Save Setup</button>' : ''}
+      </div>
+      ${setup ? `<p>${escapeHtml(formatStats(setup.totals))}</p><p class="muted">Set bonuses: ${escapeHtml(setup.sets.map((s) => s.name).join(', ') || 'none')}</p>` : ''}
+      ${setup?.matchups ? renderMatchups(setup) : ''}
+      ${renderMoveEditor({ moves: builderMoves }, 0)}
+      <div class="table-wrapper"><table class="data-table">
+        <thead><tr><th>Slot</th><th>Lvl</th><th>Item</th>${STATS.map((s) => `<th>${STAT_LABELS[s]}</th>`).join('')}<th></th></tr></thead>
+        <tbody>${dataset.slots.map((slot) => {
+          const item = equipped.has(slot) ? plusOneStats(equipped.get(slot), rules.hellForgeLevel) : null;
+          return `<tr><td><span class="slot-pill">${slot}</span></td><td>${item?.level ?? ''}</td><td><strong>${escapeHtml(item?.name ?? 'Empty')}</strong></td>
+            ${STATS.map((s) => `<td>${item ? formatNumber(item[s]) : ''}</td>`).join('')}
+            <td><button class="btn btn-secondary btn-sm" data-builder-pick="${slot}" aria-label="Choose ${slot}">Choose…</button>
+              ${item ? `<button class="btn btn-secondary btn-sm" data-builder-remove="${slot}" aria-label="Remove ${slot}">Remove</button>` : ''}</td></tr>`;
+        }).join('')}</tbody>
+      </table></div>`;
   }
 
   // --- UI Rendering: My +1 Item List ---
@@ -1435,6 +1532,8 @@
     // Any rule change recalculates everything that depends on it
     const controls = document.getElementById('optimizerControls');
     controls.addEventListener('input', scheduleRecalculate);
+    RANGE_INPUTS.forEach((id) => document.getElementById(id).addEventListener('input', () =>
+      saveToStorage(RANGES_KEY, RANGE_INPUTS.map((input) => document.getElementById(input).value))));
     document.getElementById('excludeSetsInput').addEventListener('input', (e) => saveToStorage(SKIPPED_SETS_KEY, [e.target.value]));
     ['simBaseHpInput', 'simFatiguePctInput', 'tourneyBaseHpInput', 'tourneyFatiguePctInput']
       .forEach((id) => document.getElementById(id).addEventListener('input', scheduleRecalculate));
@@ -1534,6 +1633,37 @@
         await saveSetups([{ ...result, name: chosenName }]);
         showToast(`Saved as setup #${savedSetups[0].number}.`);
       });
+    });
+
+    // Build My Own
+    const setInput = document.getElementById('builderSetInput');
+    setInput.addEventListener('change', () => { if (setInput.value.trim()) equipSet(setInput.value); });
+    // Picking from the list adds the set at once; typing waits for Enter, because one name can start another
+    setInput.addEventListener('input', (e) => { if (!e.inputType || e.inputType === 'insertReplacementText') equipSet(setInput.value); });
+    document.getElementById('builderClear').addEventListener('click', () => { equipped.clear(); renderBuilder(); });
+    const builderView = document.getElementById('builderView');
+    builderView.addEventListener('change', (e) => {
+      const moves = builderMoves.slice();
+      moves[Number(e.target.dataset.moveSlot)] = e.target.value;
+      if (normalizeMoves(moves)) builderMoves = moves; else showToast('Each move can be used at most 3 times.');
+      renderBuilder();
+    });
+    builderView.addEventListener('click', (e) => {
+      const { builderPick, builderRemove, builderSave } = e.target.dataset;
+      const rules = readRulesFromForm();
+      if (builderPick) {
+        openItemPicker(builderPick, rules.maxLevel ?? 10000, rules.hellForgeLevel, (item) => { equipped.set(builderPick, item); renderBuilder(); });
+      } else if (builderRemove) {
+        equipped.delete(builderRemove);
+        renderBuilder();
+      } else if (builderSave !== undefined) {
+        const setup = builtSetup(rules);
+        const name = prompt('Enter a name for this setup:', `My lvl ${rules.maxLevel} ${describeStats(setup.totals)}`)?.trim();
+        if (name) attempt(async () => {
+          await saveSetups([{ ...setup, name }]);
+          showToast(`Saved as setup #${savedSetups[0].number}.`);
+        });
+      }
     });
 
     // My +1 Item List CRUD + JSON export/import
@@ -1758,6 +1888,7 @@
   }
   document.getElementById('savedFilterSlot').innerHTML = filterBar('saved');
   document.getElementById('myItemsFilterSlot').innerHTML = filterBar('myItems', { slot: true });
+  loadFromStorage(RANGES_KEY, []).forEach((value, i) => { document.getElementById(RANGE_INPUTS[i]).value = value; });
   bindEvents();
   renderPlusOneItemsTable();
   await window.ArenaTracker.start({ api, attempt, escapeHtml, showToast, arena: ARENA });

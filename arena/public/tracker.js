@@ -27,7 +27,7 @@ window.ArenaTracker = (() => {
         <select data-filter="arena" aria-label="Arena type"><option value="">Both arenas</option><option value="none">No Moves</option><option value="moves">With Moves</option></select>
       </div>
       <p><strong data-total></strong></p>
-      <div class="table-wrapper"><table class="data-table"><thead><tr><th>Setup</th><th>Win / loss</th></tr></thead><tbody data-setups></tbody></table></div>
+      <div class="table-wrapper"><table class="data-table"><thead><tr><th>Setup</th><th title="Calculated when the setup was saved: its chance to win one fight against the strongest opponents. Winning an arena takes several fights in a row.">Predicted, per fight</th><th>Arenas won / lost</th></tr></thead><tbody data-setups></tbody></table></div>
       <div class="table-wrapper"><table class="data-table"><thead><tr><th>Arena ID</th><th>Arena</th><th>Setup</th><th>Recorded</th><th>Result</th></tr></thead><tbody data-results></tbody></table></div>`;
     const setupHtml = ({ number, name, data }) => `<strong>#${number}</strong> ${esc(name)}<div class="muted">${esc((data.sets ?? []).map((s) => s.name).join(' + '))}</div>`;
     const resultHtml = ({ id, outcome }) => !editable ? { win: 'Win', loss: 'Loss', pending: 'Pending' }[outcome]
@@ -39,7 +39,7 @@ window.ArenaTracker = (() => {
         && [r.arenaId, `#${r.setup.number}`, r.setup.name, ...(r.setup.data.sets ?? []).map((s) => s.name)].join(' ').toLowerCase().includes(filter('text')));
       const bySetup = Map.groupBy(shown, (r) => r.setup.id);
       root.querySelector('[data-total]').textContent = shown.length > 0 ? `Total: ${record(shown)}` : 'Nothing recorded here yet.';
-      root.querySelector('[data-setups]').innerHTML = [...bySetup.values()].map((list) => `<tr><td>${setupHtml(list[0].setup)}</td><td>${record(list)}</td></tr>`).join('');
+      root.querySelector('[data-setups]').innerHTML = [...bySetup.values()].map((list) => `<tr><td>${setupHtml(list[0].setup)}</td><td>${Number.isFinite(list[0].setup.data.predicted) ? `${list[0].setup.data.predicted.toFixed(0)}%` : '–'}</td><td>${record(list)}</td></tr>`).join('');
       root.querySelector('[data-results]').innerHTML = shown.map((r) => `
         <tr><td><strong>${r.arenaId}</strong></td><td>${r.setup.arena === 'moves' ? 'With Moves' : 'No Moves'}</td><td>${setupHtml(r.setup)}</td>
           <td>${new Date(r.createdAt).toLocaleDateString()}</td><td>${resultHtml(r)}</td></tr>`).join('');

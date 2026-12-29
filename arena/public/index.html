@@ -31,6 +31,7 @@
     </nav>
     <nav class="tab-nav" role="tablist">
       <button class="tab-button active" data-tab="optimizerTab" role="tab" aria-selected="true">Setup Optimizer</button>
+      <button class="tab-button" data-tab="builderTab" role="tab" aria-selected="false">Build My Own</button>
       <button class="tab-button" data-tab="itemsTab" role="tab" aria-selected="false">My +1 Item List <span class="pill" id="itemsCountPill">0</span></button>
       <button class="tab-button" data-tab="savedTab" role="tab" aria-selected="false">Saved Setups &amp; 1v1 Sim <span class="pill" id="savedCountPill">0</span></button>
       <button class="tab-button" data-tab="tournamentTab" role="tab" aria-selected="false">Tournament Meta (8–16P)</button>
@@ -50,7 +51,7 @@
       <div class="grid-layout">
         <aside class="card controls-card" id="optimizerControls">
           <h2>Find a build</h2>
-          <p class="helper-note">Everything recalculates when you change an option, which can take up to a minute.</p>
+          <p class="helper-note">Your browser recalculates when you change an option, which can take up to a minute. Rules you already tried open at once.</p>
 
           <p class="helper-note only-moves">This arena takes longer, because it also searches for a 10-move order.</p>
           <details class="plus-one-box only-moves">
@@ -61,7 +62,7 @@
 
           <div class="form-group">
             <label for="maxEquipLevelInput">1. Max equip level</label>
-            <input type="number" id="maxEquipLevelInput" min="1" max="10000" value="4640" />
+            <input type="number" id="maxEquipLevelInput" min="1" max="10000" placeholder="e.g. 500" />
           </div>
 
           <div class="form-group only-none">
@@ -179,6 +180,20 @@
           </details>
           <div id="optimizerResultsContainer" class="results-list"></div>
         </section>
+      </div>
+    </section>
+
+    <!-- BUILD MY OWN -->
+    <section id="builderTab" class="tab-panel">
+      <div class="card">
+        <h2>Build my own setup</h2>
+        <p class="muted">Add whole sets, or choose an item for each slot. A set gives its bonus once every piece is on. Max level and Hell Forge come from the Setup Optimizer tab.</p>
+        <div class="filter-bar">
+          <input type="text" id="builderSetInput" list="builderSetList" autocomplete="off" placeholder="Add a whole set: type its name" aria-label="Add a whole set" />
+          <datalist id="builderSetList"></datalist>
+          <button id="builderClear" class="btn btn-secondary">Clear all slots</button>
+        </div>
+        <div id="builderView"></div>
       </div>
     </section>
 
@@ -510,7 +525,7 @@
         <div class="filter-bar">
           <input type="text" id="explorerSearchInput" placeholder="Search set name..." />
           <input type="number" id="explorerMinLevelInput" placeholder="Min Level" aria-label="Min level" />
-          <input type="number" id="explorerMaxLevelInput" placeholder="Max Level" value="4640" />
+          <input type="number" id="explorerMaxLevelInput" placeholder="Max Level" aria-label="Max level" />
           <select id="explorerRaritySelect">
             <option value="">All Rarities</option>
             <option value="Rare">Rare</option>
