@@ -160,8 +160,37 @@ ssh -N -L 8787:127.0.0.1:8787 you@docker-host
 ```
 
 The dashboard only answers to the host names `127.0.0.1:<port>`, `localhost:<port>`, and `[::1]:<port>`,
-so keep the same port number on both ends of the tunnel. If you later put it behind HTTPS (a VPN or a reverse
-proxy you control), set `GG_CONTROL_COOKIE_SECURE=1`.
+so keep the same port number on both ends of the tunnel. If you put it behind your own HTTPS proxy or VPN, set
+`GG_CONTROL_COOKIE_SECURE=1`.
+
+### Without a tunnel: the public address and the Logs tab
+
+The public gateway can also serve the dashboard at `https://<public address>:8443/`, (`https://<public address>/gogon/admin`
+leads there), with the same login plus a 6-digit code from Google Authenticator. Whoever
+signs in controls the game account, so use a long password that you use nowhere else (a new one:
+`docker compose run --rm --no-deps gogon node scripts/control-plane/hash-password.mjs`, then replace `GG_ADMIN_PASSWORD_HASH` in `.env`).
+It needs `compose.public.yaml` and the default `GG_CONTROL_PORT` (8787).
+
+Build the image and make a key for the app (`docker compose build gogon`, then
+`docker compose run --rm --no-deps gogon node scripts/control-plane/totp-secret.mjs`). In Google Authenticator choose
+**+**, **Enter a setup key**, type the key and keep "Time based". Add to `.env`:
+
+```dotenv
+GG_CONTROL_PUBLIC_URL=https://<public address>:8443/
+GG_ADMIN_TOTP_SECRET=<the key>
+```
+
+```sh
+docker compose up -d --build                             # gogon joins the gateway's network; starts the logs container
+cd gateway && docker compose up -d --build caddy         # opens port 8443; the sites are down for some seconds
+```
+
+If the address does not open, allow TCP port 8443 in the VPS provider's firewall. To close it, remove the line and
+run `docker compose up -d`: the address then answers "Unrecognized Host". The SSH tunnel works either way
+and asks for no code, so it is the way back in after losing the phone: make a new key and replace it in `.env`.
+
+The **Logs** tab shows the containers of GoGon and the gateway live. A separate `logs` container reads them,
+because access to Docker's socket is access to the whole server; the dashboard only receives the lines, with stored secrets hidden.
 
 ## 5. Operating notes
 
@@ -277,7 +306,7 @@ docker compose exec mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -u "$MYSQL_US
 
 ### Public gateway
 
-`gateway/` is the VPS's HTTPS entrance: Caddy on ports 80 and 443 routes `/imob/` and `/gogon/`, sends
+`gateway/` is the VPS's HTTPS entrance: Caddy on ports 80 and 443 routes `/imob/` and `/gogon/` (and on 8443 GoGon's dashboard, section 4), sends
 old `/arena/` links to `/gogon/arena`, answers 404 to everything else, and certbot renews the certificate for the public IP. It is its own Compose
 project, so updating GoGon or IMOB does not restart it. IMOB stays in its own project and must run with its
 `compose.public.yaml`.

@@ -27,6 +27,7 @@
     <button type="button" data-tab="accounts">Accounts</button>
     <button type="button" data-tab="catalog">Catalog</button>
     <button type="button" data-tab="activity">Activity</button>
+    <button type="button" data-tab="logs">Logs</button>
   </nav>
 
   <main>
@@ -231,6 +232,17 @@
           <tbody id="audit-body"></tbody>
         </table>
       </div>
+    </section>
+
+    <section id="tab-logs" class="tab" hidden>
+      <h2>Logs</h2>
+      <p class="muted">What each container prints, live: the last 500 lines and then new ones. Scroll up to read; scroll to the end to follow again.</p>
+      <div class="toolbar">
+        <label for="log-container">Container</label><select id="log-container"></select>
+        <label for="log-filter">Only lines with</label><input id="log-filter" type="search" maxlength="64" placeholder="such as error or CatalogSync">
+        <span id="log-status" class="muted" role="status"></span>
+      </div>
+      <div id="log-lines" class="log" tabindex="0" aria-label="Log lines"></div>
     </section>
   </main>
 

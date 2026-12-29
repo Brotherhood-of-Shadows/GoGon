@@ -1,10 +1,48 @@
-# compose.public.yaml - specs/tasks/2026-12-arena.md
+# compose.public.yaml - specs/tasks/2026-12-arena.md, specs/tasks/2026-12-public-dashboard.md
 # The public arena site, reached through the public gateway (gateway/, network imob_proxy,
 # path /arena/). Enable it with this line in .env:
 #   COMPOSE_FILE=compose.yaml:compose.public.yaml
 # It gets the MySQL account and its own two settings only: no game, Discord or dashboard secret.
 # Both of its networks are internal, so it cannot reach the internet or the dashboard.
 services:
+  # The dashboard also answers through the public gateway (port 8443), once GG_CONTROL_PUBLIC_URL is set in .env.
+  gogon:
+    networks:
+      imob_proxy:
+        aliases: [gogon-control]
+      logs: {}
+
+  # Reads container logs for the dashboard. The Docker socket gives full control of the server, whatever its mount mode, so only
+  # this small program gets it. Its one network is internal and shared with gogon alone.
+  logs:
+    image: gogon:local
+    pull_policy: never
+    command: ["node", "control-plane/logReader.mjs"]
+    init: true
+    restart: unless-stopped
+    user: "0:0"                              # the socket belongs to root; every capability is dropped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - logs
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/containers').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   arena:
     image: gogon:local
     pull_policy: never                       # built by the gogon service
@@ -47,5 +85,7 @@ services:
         max-file: "3"
 
 networks:
+  logs:
+    internal: true
   imob_proxy:
     external: true

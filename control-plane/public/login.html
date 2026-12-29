@@ -16,6 +16,10 @@
       <input id="username" name="username" autocomplete="username" required maxlength="64">
       <label for="password">Password</label>
       <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256">
+      <div id="code-field" hidden>
+        <label for="code">Code from your authenticator app</label>
+        <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7">
+      </div>
       <button type="submit">Sign in</button>
       <p id="login-error" class="error" role="alert" hidden></p>
     </form>

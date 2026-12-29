@@ -850,6 +850,61 @@ function render() {
     renderCatalogState();
 }
 
+// --- logs --------------------------------------------------------------------------------------------
+const MAX_LOG_LINES = 3000;
+let logSource = null;
+
+function closeLogs() {
+    logSource?.close();
+    logSource = null;
+}
+
+async function loadLogs() {
+    const select = document.getElementById('log-container');
+    try {
+        const { containers } = await api('GET', '/api/logs');
+        const chosen = select.value || 'gogon/gogon';
+        select.replaceChildren(...containers.map(c => {
+            const value = `${c.project}/${c.service}`;
+            return el('option', { value, selected: value === chosen }, `${c.service} (${c.status})`);
+        }));
+        followLogs();
+    } catch (e) { document.getElementById('log-status').textContent = e.message; }
+}
+
+function followLogs() {
+    closeLogs();
+    const box = document.getElementById('log-lines');
+    const status = document.getElementById('log-status');
+    box.replaceChildren();
+    status.textContent = 'connecting';
+    const source = new EventSource(`/api/logs/${document.getElementById('log-container').value}`);
+    logSource = source;
+    source.addEventListener('open', () => { box.replaceChildren(); status.textContent = 'live'; }); // a reconnection sends the last lines again
+    source.addEventListener('message', event => {
+        const { at, text } = JSON.parse(event.data);
+        const following = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+        const kind = /❌|\berror\b|\[error\]/i.test(text) ? ' log-error' : /⚠|\bwarn/i.test(text) ? ' log-warn' : '';
+        const line = el('div', { class: `log-line${kind}` }, el('span', { class: 'muted' }, `${new Date(at).toLocaleTimeString()} `), text);
+        line.hidden = !logMatches(line);
+        box.append(line);
+        if (box.childElementCount > MAX_LOG_LINES) box.firstElementChild.remove();
+        if (following) box.scrollTop = box.scrollHeight;
+    });
+    source.addEventListener('error', () => {
+        status.textContent = source.readyState === EventSource.CLOSED ? 'not available; choose the container again' : 'reconnecting';
+        fetch('/api/session', { credentials: 'same-origin' }).then(r => { if (r.status === 401) window.location.assign('/login'); }).catch(() => {});
+    });
+}
+
+const logMatches = line => line.textContent.toLowerCase().includes(document.getElementById('log-filter').value.trim().toLowerCase());
+document.getElementById('log-container').addEventListener('change', followLogs);
+document.getElementById('log-filter').addEventListener('input', () => {
+    const box = document.getElementById('log-lines');
+    for (const line of box.children) line.hidden = !logMatches(line);
+    box.scrollTop = box.scrollHeight;
+});
+
 // --- wiring ------------------------------------------------------------------------------------------
 function connectEvents() {
     const live = document.getElementById('live-indicator');
@@ -872,6 +927,7 @@ document.querySelectorAll('.tabs button').forEach(button => button.addEventListe
     document.querySelectorAll('.tab').forEach(t => { t.hidden = t.id !== `tab-${button.dataset.tab}`; });
     if (button.dataset.tab === 'catalog') { loadCatalogSummary(); loadEntities(); }
     if (button.dataset.tab === 'notifications') loadOutbox();
+    if (button.dataset.tab === 'logs') loadLogs(); else closeLogs();
 }));
 
 document.querySelectorAll('.subtabs button').forEach(button => button.addEventListener('click', () => openCatalogTab(button.dataset.subtab)));

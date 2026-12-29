@@ -101,3 +101,19 @@ export function safeEqual(a, b) {
     const y = Buffer.from(String(b));
     return x.length === y.length && crypto.timingSafeEqual(x, y);
 }
+
+const TOTP_STEP_MS = 30_000;
+/** The 6-digit code an authenticator app shows for a base32 secret (RFC 6238: SHA-1, 30 seconds). */
+export function totpCode(secret, step) {
+    const bits = [...secret].map(c => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
+    const counter = Buffer.alloc(8);
+    counter.writeBigUInt64BE(BigInt(step));
+    const mac = crypto.createHmac('sha1', Buffer.from(bits.match(/.{8}/g).map(byte => parseInt(byte, 2)))).update(counter).digest();
+    return String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0');
+}
+
+/** The time step whose code was typed, or null. One step early or late is accepted, since clocks differ. */
+export function matchTotp(secret, code, now) {
+    const current = Math.floor(now / TOTP_STEP_MS);
+    return [current, current - 1, current + 1].find(step => safeEqual(totpCode(secret, step), code)) ?? null;
+}

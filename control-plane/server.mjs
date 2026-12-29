@@ -4,14 +4,15 @@
 //   - Session: random ID in an HMAC-signed, HttpOnly, SameSite=Strict cookie; idle and absolute expiry.
 //   - Every state-changing request: session + X-CSRF-Token + same-origin Origin + JSON body <= 16 KiB.
 //   - Host header allow-list (DNS rebinding), CSP and other security headers on every response.
+//   - Reached on loopback (SSH tunnel) and, when GG_CONTROL_PUBLIC_URL is set, through the public gateway.
 //   - Settings are allow-listed by config/registry.mjs; secrets are write-only (set/unset only).
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createLimiter } from './limiter.mjs';
-import { hmac, randomToken, safeEqual, verifyPassword } from './crypto.mjs';
-import { VALIDATORS, CONFIG_BY_KEY, SECTIONS, MODULE_INTERVAL_BOUNDS, validateSetting } from '../config/registry.mjs';
+import { hmac, matchTotp, randomToken, safeEqual, verifyPassword } from './crypto.mjs';
+import { VALIDATORS, CONFIG_BY_KEY, CONFIG_DEFINITIONS, SECTIONS, MODULE_INTERVAL_BOUNDS, validateSetting } from '../config/registry.mjs';
 import { describeSettings, applyOverride, getSetting } from '../config/runtime.mjs';
 import { CatalogError } from '../_gg_data/handler/catalogStore.js';
 import { MAX_RELAY_BODY } from '../catalog/guideRelay.js';
@@ -37,6 +38,8 @@ export const SECURITY_HEADERS = Object.freeze({
 });
 
 const COOKIE = 'gg_session';
+const LOGS_URL = 'http://logs:8080'; // control-plane/logReader.mjs, compose.public.yaml
+const MAX_LOG_STREAMS = 6;
 const MAX_BODY = 16 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // eslint-disable-next-line no-control-regex
@@ -64,7 +67,12 @@ export function loadControlPlaneConfig(env = process.env) {
         host: setting('GG_CONTROL_HOST'),
         port: Number(setting('GG_CONTROL_PORT')),
         cookieSecure: setting('GG_CONTROL_COOKIE_SECURE') === '1',
+        publicUrl: setting('GG_CONTROL_PUBLIC_URL'),
+        totpSecret: setting('GG_ADMIN_TOTP_SECRET'),
     };
+    if (cfg.totpSecret && VALIDATORS['totp-secret'](cfg.totpSecret)) errors.push('GG_ADMIN_TOTP_SECRET is invalid');
+    if (cfg.publicUrl && !cfg.totpSecret) errors.push('GG_CONTROL_PUBLIC_URL also needs GG_ADMIN_TOTP_SECRET (scripts/control-plane/totp-secret.mjs)');
+    if (cfg.publicUrl && (VALIDATORS['site-url'](cfg.publicUrl) || new URL(cfg.publicUrl).protocol !== 'https:' || new URL(cfg.publicUrl).pathname !== '/')) errors.push('GG_CONTROL_PUBLIC_URL is invalid: must be https://<address>:<port>/');
     if (cfg.previousEncryptionKey && VALIDATORS['base64-32-bytes'](cfg.previousEncryptionKey)) errors.push('GG_CONTROL_ENCRYPTION_KEY_PREVIOUS is invalid');
     if (VALIDATORS['bind-host'](cfg.host)) errors.push('GG_CONTROL_HOST is invalid');
     if (VALIDATORS.port(String(cfg.port))) errors.push('GG_CONTROL_PORT is invalid');
@@ -88,13 +96,21 @@ class HttpError extends Error {
  * @param {() => object} [opts.validation] - configValidator summary
  * @param {object} [opts.catalog] - CAT-TASK-005: { service (catalog/catalogService.js), runNow(), relay (catalog/guideRelay.js) }
  */
-export function createControlPlane({ config, store, engine, switcher, rebind = async () => {}, healthReport = () => ({ status: 'ok' }), metrics = () => ({}), validation = () => null, catalog = null, notifications = null, now = Date.now, sessionIdleMs = 30 * 60_000, sessionMaxMs = 8 * 3600_000 }) {
+export function createControlPlane({ config, store, engine, switcher, rebind = async () => {}, healthReport = () => ({ status: 'ok' }), metrics = () => ({}), validation = () => null, catalog = null, notifications = null, logsUrl = LOGS_URL, now = Date.now, sessionIdleMs = 30 * 60_000, sessionMaxMs = 8 * 3600_000 }) {
     const sessions = new Map();     // id -> { csrf, createdAt, lastSeen }
     const loginFailures = createLimiter({ max: 5, windowMs: 15 * 60_000, now });
     const globalLoginFailures = createLimiter({ max: 30, windowMs: 15 * 60_000, now });
     const apiLimiter = createLimiter({ max: 600, windowMs: 60_000, now });
     const allowedHosts = new Set([`127.0.0.1:${config.port}`, `localhost:${config.port}`, `[::1]:${config.port}`]);
     const scheme = config.cookieSecure ? 'https' : 'http';
+    const publicUrl = config.publicUrl ? new URL(config.publicUrl) : null;
+    if (publicUrl) allowedHosts.add(publicUrl.host);
+    const isPublic = req => publicUrl !== null && String(req.headers.host).toLowerCase() === publicUrl.host;
+    const originOf = req => (isPublic(req) ? publicUrl.origin : `${scheme}://${req.headers.host}`);
+    // Strangers can cause denials on the public address; they must not fill the audit log.
+    const deniedAudits = createLimiter({ max: 200, windowMs: 3600_000, now });
+    let logStreams = 0;
+    let lastTotpStep = 0;
     const sseClients = new Set();
     let broadcastTimer = null;
     const staticCache = new Map();
@@ -108,7 +124,9 @@ export function createControlPlane({ config, store, engine, switcher, rebind = a
     }
 
     function clientKey(req) {
-        return req.socket.remoteAddress || 'unknown';
+        // The public gateway replaces this header, so its last address is the one the gateway saw.
+        const forwarded = isPublic(req) ? String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1).trim() : '';
+        return forwarded || req.socket.remoteAddress || 'unknown';
     }
 
     function signCookie(id) {
@@ -128,17 +146,24 @@ export function createControlPlane({ config, store, engine, switcher, rebind = a
         return { id, ...s, ref: s };
     }
 
-    function sessionCookie(value, maxAgeS) {
-        return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${config.cookieSecure ? '; Secure' : ''}`;
+    /** For an open stream: the page is still there, so only the absolute limit applies. */
+    function streamAllowed(id) {
+        const s = sessions.get(id);
+        return Boolean(s) && now() - s.createdAt <= sessionMaxMs;
+    }
+
+    function sessionCookie(req, value, maxAgeS) {
+        return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${config.cookieSecure || isPublic(req) ? '; Secure' : ''}`;
     }
 
     function deny(req, action, reason) {
+        if (deniedAudits.hit('all').limited) return;
         Promise.resolve().then(() => store.audit({ actor: 'anonymous', action, subject: req.url.split('?')[0].slice(0, 100), outcome: 'denied', detail: { reason, client: clientKey(req) } })).catch(() => { /* audit must not break denial */ });
     }
 
     function assertSameOrigin(req) {
         const origin = req.headers.origin;
-        if (!origin || origin !== `${scheme}://${req.headers.host}`) {
+        if (!origin || origin !== originOf(req)) {
             deny(req, 'request.origin', origin ? 'cross-origin' : 'missing origin');
             throw new HttpError(403, 'Cross-origin request denied.');
         }
@@ -509,7 +534,7 @@ export function createControlPlane({ config, store, engine, switcher, rebind = a
             let payload;
             try { payload = `event: state\ndata: ${JSON.stringify(await buildState())}\n\n`; } catch { return; }
             for (const c of sseClients) {
-                if (!sessions.has(c.sessionId)) { c.res.end(); sseClients.delete(c); continue; }
+                if (!streamAllowed(c.sessionId)) { c.res.end(); sseClients.delete(c); continue; }
                 c.res.write(payload);
             }
         }, 250);
@@ -526,31 +551,38 @@ export function createControlPlane({ config, store, engine, switcher, rebind = a
     async function handleLogin(req, res) {
         assertSameOrigin(req);
         const key = clientKey(req);
+        const door = isPublic(req) ? 'public' : 'local'; // guesses from the internet cannot lock the SSH tunnel
+        const body = await readJson(req);
         const blocked = loginFailures.peek(key);
-        const globalBlocked = globalLoginFailures.peek('all');
+        const globalBlocked = globalLoginFailures.peek(door);
         if (blocked.limited || globalBlocked.limited) {
             deny(req, 'login', 'rate-limited');
             throw new HttpError(429, 'Too many failed logins. Try again later.', { retryAfterS: (blocked.limited ? blocked : globalBlocked).retryAfterS });
         }
-        const body = await readJson(req);
-        allowOnly(body, ['username', 'password']);
+        allowOnly(body, ['username', 'password', 'code']);
+        // Counted before the check, so parallel guesses cannot slip past the limit.
+        loginFailures.hit(key);
+        globalLoginFailures.hit(door);
         const username = typeof body.username === 'string' ? body.username.slice(0, 64) : '';
         const password = typeof body.password === 'string' ? body.password.slice(0, 256) : '';
         // Always run scrypt so a wrong username costs the same as a wrong password.
         const passwordOk = await verifyPassword(password, config.passwordHash);
-        const ok = passwordOk && safeEqual(username, config.username);
+        // The public address also needs the authenticator code; the SSH tunnel does not, so a lost phone locks nobody out.
+        const step = isPublic(req) ? matchTotp(config.totpSecret, typeof body.code === 'string' ? body.code.replace(/\s/g, '').slice(0, 6) : '', now()) : null;
+        const codeOk = !isPublic(req) || (step !== null && step > lastTotpStep); // each code works once
+        const ok = passwordOk && safeEqual(username, config.username) && codeOk;
         if (!ok) {
-            loginFailures.hit(key);
-            globalLoginFailures.hit('all');
             await store.audit({ actor: 'anonymous', action: 'login', subject: 'dashboard', outcome: 'denied', detail: { client: key } });
-            throw new HttpError(401, 'Invalid username or password.');
+            throw new HttpError(401, isPublic(req) ? 'Invalid username, password or code. A code works only once.' : 'Invalid username or password.');
         }
+        if (step !== null) lastTotpStep = step;
         loginFailures.reset(key);
+        globalLoginFailures.reset(door);
         const id = randomToken(32);
         const csrf = randomToken(32);
         sessions.set(id, { csrf, createdAt: now(), lastSeen: now() });
         await store.audit({ actor: config.username, action: 'login', subject: 'dashboard' });
-        send(res, 200, { ok: true, csrf }, { 'Set-Cookie': sessionCookie(signCookie(id), Math.floor(sessionMaxMs / 1000)) });
+        send(res, 200, { ok: true, csrf }, { 'Set-Cookie': sessionCookie(req, signCookie(id), Math.floor(sessionMaxMs / 1000)) });
     }
 
     /** Outbox counts and rows needing attention, with account scopes shown as profile labels. */
@@ -563,6 +595,50 @@ export function createControlPlane({ config, store, engine, switcher, rebind = a
             activeAccount: activeScope ? account(activeScope) : null,
             rows: view.rows.map(({ accountScope, ...row }) => ({ ...row, account: account(accountScope), held: row.state === 'pending' && accountScope !== activeScope })),
         };
+    }
+
+    // --- container logs (specs/tasks/2026-12-public-dashboard.md) --------------------------------
+    async function logReader(path, signal) {
+        const answer = await fetch(logsUrl + path, { signal }).catch(() => null);
+        if (!answer) throw new HttpError(503, 'Logs are not available: the logs container is not running.');
+        if (!answer.ok) throw new HttpError(answer.status === 404 ? 404 : 503, answer.status === 404 ? 'Unknown container.' : 'Docker did not answer.');
+        return answer;
+    }
+
+    /** Hides every stored secret in a log line, in case something printed one. */
+    function secretMask() {
+        const secrets = CONFIG_DEFINITIONS.filter(d => d.sensitivity === 'secret').map(d => getSetting(d.key)).filter(value => value.length >= 6);
+        return line => secrets.reduce((out, secret) => out.replaceAll(secret, '[hidden]'), line).replace(/(\/webhooks\/\d+\/)[\w-]+/g, '$1[hidden]');
+    }
+
+    /** Streams one container's log to the page: its last lines, then new ones as they come. */
+    async function followLogs(req, res, session, path) {
+        if (logStreams >= MAX_LOG_STREAMS) throw new HttpError(429, 'Too many open log pages. Close one first.');
+        logStreams++;
+        const stop = new AbortController();
+        res.on('close', () => stop.abort());
+        try {
+            const answer = await logReader(path, stop.signal);
+            const mask = secretMask();
+            res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/event-stream; charset=utf-8' });
+            res.write('retry: 3000\n\n');
+            let rest = '';
+            const decoder = new TextDecoder();
+            for await (const chunk of answer.body) {
+                // A page that stopped reading must not pile up lines here.
+                if (!streamAllowed(session.id) || res.writableLength > 4 * 1024 * 1024) break;
+                const lines = (rest + decoder.decode(chunk, { stream: true })).split('\n');
+                rest = lines.pop();
+                // JSON has no raw line breaks, so each line is one event; an empty one keeps the connection open.
+                res.write(lines.map(line => (line ? `data: ${mask(line)}\n\n` : ': keep-alive\n\n')).join(''));
+            }
+        } catch (e) {
+            if (!res.headersSent) throw e;
+        } finally {
+            logStreams--;
+            stop.abort();
+            if (res.headersSent) res.end();
+        }
     }
 
     async function handleApi(req, res, url, session) {
@@ -593,6 +669,12 @@ export function createControlPlane({ config, store, engine, switcher, rebind = a
             return;
         }
 
+        if (m === 'GET' && p === '/api/logs') {
+            const answer = await logReader('/containers', AbortSignal.timeout(5000));
+            return send(res, 200, { containers: await answer.json() });
+        }
+        if (m === 'GET' && (match = p.match(/^\/api\/logs\/([\w-]{1,64})\/([\w-]{1,64})$/))) return followLogs(req, res, session, `/containers/${match[1]}/${match[2]}`);
+
         // Everything below changes state: CSRF + same-origin required.
         if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(m)) throw new HttpError(405, 'Method not allowed.');
         assertSameOrigin(req);
@@ -616,7 +698,7 @@ export function createControlPlane({ config, store, engine, switcher, rebind = a
         if (m === 'POST' && p === '/api/logout') {
             sessions.delete(session.id);
             await store.audit({ actor, action: 'logout', subject: 'dashboard' });
-            return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
+            return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, '', 0) });
         }
 
         if ((match = p.match(/^\/api\/config\/([A-Z0-9_]{1,64})$/))) {
@@ -720,7 +802,7 @@ export function createControlPlane({ config, store, engine, switcher, rebind = a
         const rate = apiLimiter.hit(clientKey(req));
         if (rate.limited) return send(res, 429, { error: 'Too many requests.' }, { 'Retry-After': String(rate.retryAfterS) });
 
-        const url = new URL(req.url, `${scheme}://${req.headers.host}`);
+        const url = new URL(req.url, originOf(req));
         if (req.method === 'OPTIONS') return send(res, 405, { error: 'Method not allowed.' });
 
         try {

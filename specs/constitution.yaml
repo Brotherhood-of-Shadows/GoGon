@@ -1,9 +1,9 @@
 constitution:
   id: gogon-constitution
   status: draft
-  version: "0.1.0"
+  version: "0.2.0"
   project_ref: specs/project.yaml
-  scope: Single-owner GoGon deployment that monitors FallenSword, delivers Discord alerts, and exposes a private control plane and catalog workflow.
+  scope: Single-owner GoGon deployment that monitors FallenSword, delivers Discord alerts, and exposes an owner-only control plane and catalog workflow.
   rules:
     - id: RULE-001
       statement: Preserve observable contracts in the existing domain acceptance criteria unless an owner-approved revision explicitly changes them.
@@ -16,7 +16,7 @@ constitution:
       applies_to: Control plane, session, Discord delivery, telemetry, and catalog.
       verification: Run redaction and authorization tests; inspect new log fields.
     - id: RULE-003
-      statement: Keep owner APIs authenticated with session and CSRF checks and keep the dashboard bound to host loopback in Compose.
+      statement: Keep owner APIs authenticated with session and CSRF checks. Compose publishes the dashboard on host loopback only; the one public way in is the gateway's own port 8443, off until GG_CONTROL_PUBLIC_URL is set (owner decision, 2026-12-28; specs/tasks/2026-12-public-dashboard.md). The Docker socket stays out of the dashboard's container.
       rationale: The owner dashboard changes game account and notification behavior.
       applies_to: Control plane and deployment.
       verification: Run control plane tests and check Compose port binding.

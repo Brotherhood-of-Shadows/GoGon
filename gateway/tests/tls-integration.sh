@@ -14,6 +14,7 @@
 #   - a newer release replaces it without a restart;
 #   - /imob/ reaches a separate upstream with its own CSP and no cookies;
 #   - /gogon/ does too, and receives its own cookie only; old /arena/ links go there;
+#   - port 8443 reaches the dashboard with its own cookie, and hides the relay routes;
 #   - the admin API (2019) is not reachable from another container.
 set -euo pipefail
 
@@ -31,7 +32,7 @@ cleanup() {
 		echo "---- imob fixture logs ----"
 		docker logs "$P-imob" 2>&1 | tail -n 25 || true
 	fi
-	docker rm -f "$P-caddy" "$P-imob" "$P-arena" > /dev/null 2>&1 || true
+	docker rm -f "$P-caddy" "$P-imob" "$P-arena" "$P-control" > /dev/null 2>&1 || true
 	docker network rm "$P-edge" "$P-imob-proxy" > /dev/null 2>&1 || true
 	docker volume rm "$P-certs" "$P-acme" > /dev/null 2>&1 || true
 	rm -rf -- "$WORK"
@@ -85,7 +86,7 @@ docker run -d --name "$P-caddy" --network "$P-edge" \
 	--cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges:true \
 	-e PUBLIC_HOSTNAME=$IP -e COOKBOOK_WATCH_INTERVAL=2 \
 	-v "$P-certs:/etc/caddy/certs:ro" -v "$P-acme:/var/www/acme:ro" \
-	-p 127.0.0.1:18080:80 -p 127.0.0.1:18443:443 "$P-web" > /dev/null
+	-p 127.0.0.1:18080:80 -p 127.0.0.1:18443:443 -p 127.0.0.1:18444:8443 "$P-web" > /dev/null
 wait_for curl -s -o /dev/null http://127.0.0.1:18080/
 [ "$(tls_mode)" = bootstrap ]
 wait_for bootstrap_cert_served
@@ -163,6 +164,28 @@ answer="$(public_https --fail -D "$WORK/arena-headers" -H 'Cookie: session=fixtu
 grep -qi '^content-security-policy: script-src arena' "$WORK/arena-headers"
 grep -qi '^set-cookie: gg_arena=fixture' "$WORK/arena-headers"
 grep -qi '^strict-transport-security: max-age=31536000; includeSubDomains' "$WORK/arena-headers"
+
+echo "== port 8443 is the dashboard: host, client address and streams pass, relay routes do not"
+cat > "$WORK/control.Caddyfile" <<'CADDY'
+http://:8787 {
+	respond "{uri} {http.request.host}:{http.request.port} {http.request.header.X-Forwarded-For} {http.request.header.Cookie}"
+}
+CADDY
+docker run -d --name "$P-control" --network "$P-imob-proxy" --network-alias gogon-control \
+	-v "$WORK/control.Caddyfile:/etc/caddy/control.Caddyfile:ro" --entrypoint caddy "$P-web" \
+	run --config /etc/caddy/control.Caddyfile --adapter caddyfile > /dev/null
+control_https() { curl -sS --cacert "$WORK/ca1.pem" --connect-to "$IP:8443:127.0.0.1:18444" "$@"; }
+wait_for control_https --fail -o /dev/null "https://$IP:8443/"
+answer="$(control_https --fail -H 'X-Forwarded-For: 1.2.3.4' -H 'Cookie: gg_session=own' "https://$IP:8443/api/state")"
+case "$answer" in
+	*1.2.3.4*) echo "a client can choose its own address: $answer"; exit 1 ;;
+	"/api/state $IP:8443 "*" gg_session=own") ;;
+	*) echo "unexpected dashboard request: $answer"; exit 1 ;;
+esac
+for admin in admin admin/ admin/x; do
+	[ "$(public_https -o /dev/null -w '%{http_code} %{redirect_url}' "https://$IP/gogon/$admin")" = "302 https://$IP:8443/" ]
+done
+[ "$(control_https -o /dev/null -w '%{http_code}' "https://$IP:8443/relay/guide/lease")" = 404 ]
 
 echo "== an app that is down answers 502 and the other keeps working"
 docker stop -t 1 "$P-imob" > /dev/null

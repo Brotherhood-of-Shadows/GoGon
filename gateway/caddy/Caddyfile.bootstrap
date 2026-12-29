@@ -21,3 +21,8 @@ https://{$PUBLIC_HOSTNAME} {
 	tls internal
 	import public_site
 }
+
+https://{$PUBLIC_HOSTNAME}:8443 {
+	tls internal
+	import control_site
+}

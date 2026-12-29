@@ -19,3 +19,10 @@ https://{$PUBLIC_HOSTNAME} {
 	}
 	import public_site
 }
+
+https://{$PUBLIC_HOSTNAME}:8443 {
+	tls /etc/caddy/certs/current/fullchain.pem /etc/caddy/certs/current/privkey.pem {
+		protocols tls1.2 tls1.3
+	}
+	import control_site
+}

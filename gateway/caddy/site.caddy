@@ -14,6 +14,27 @@
 	}
 }
 
+# GoGon's dashboard, on its own port: another port is another origin, so a page of the sites above cannot act in it.
+# Its login, session and limits are GoGon's own; it answers 421 until GG_CONTROL_PUBLIC_URL names this address.
+(control_site) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	# Token-only routes for the guide userscript: SSH tunnel only.
+	handle /relay/* {
+		respond "Not found" 404
+	}
+	handle {
+		reverse_proxy gogon-control:8787
+	}
+	handle_errors {
+		header Cache-Control "no-store"
+		header -Server
+		respond "{err.status_code} {err.status_text}"
+	}
+}
+
 # The HTTPS site. The importing file supplies the 'tls' directive.
 (public_site) {
 	header {
@@ -30,6 +51,10 @@
 			header_down -Set-Cookie
 		}
 	}
+
+	# The dashboard has its own port (control_site); this is the address to remember.
+	redir /gogon/admin https://{$PUBLIC_HOSTNAME}:8443/ 302
+	redir /gogon/admin/* https://{$PUBLIC_HOSTNAME}:8443/ 302
 
 	# GoGon's site: /gogon/arena, /gogon/chests and /gogon/guide.
 	redir /gogon /gogon/{?query} 308
