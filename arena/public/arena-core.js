@@ -349,6 +349,51 @@ export function forgeText({ rulesSnapshot, forgeBySlot }) {
 /** An item or set name in its rarity's colour. */
 export const nameHtml = ({ name, rarity }) => `<strong class="${escapeHtml(rarityClass(rarity))}">${escapeHtml(name)}</strong>`;
 
+const GAME_ORDER = ['Gloves', 'Helmet', 'Amulet', 'Weapon', 'Armor', 'Shield', 'Ring', 'Boots', 'Rune']; // as a profile shows them
+const forgeOf = (setup, slot) => setup.forgeBySlot?.[slot] ?? setup.rulesSnapshot.hellForgeLevel;
+
+/** What a setup wears: slot -> item with its final stats. */
+const wornItems = (setup) => new Map([
+  ...setup.sets.flatMap((s) => s.pieces).map((it) => plusOneStats({ id: `catalog_${it.id}` }, forgeOf(setup, it.slot))),
+  ...Object.values(setup.customItemsBySlot),
+].map((it) => [it.slot, it]));
+
+/** The nine slots as a profile shows them, with the Hell Forge of each item. */
+export function gearHtml(worn, forgeOn) {
+  return `<div class="gear">${GAME_ORDER.map((slot) => {
+    const item = worn.get(slot);
+    if (!item) return `<div class="gear-slot"><span class="muted">${slot}</span></div>`;
+    const known = itemsById.get(item.id);
+    const forge = forgeOn(slot);
+    const name = `${item.name} (level ${item.level} ${slot})`;
+    return `<div class="gear-slot ${escapeHtml(rarityClass((known ?? item).rarity))}" title="${escapeHtml(name)}">
+      ${known ? `<img src="https://cdn2.fallensword.com/items/${known.id}.gif" alt="${escapeHtml(name)}" loading="lazy" referrerpolicy="no-referrer" />
+      <span class="gear-forge" aria-label="Hell Forge ${forge}">${'◆'.repeat(forge)}</span>` : `<span>${escapeHtml(item.name)}</span>`}</div>`;
+  }).join('')}</div>`;
+}
+
+export const setupGearHtml = (setup) => gearHtml(wornItems(setup), (slot) => forgeOf(setup, slot));
+
+/** The gear on the left, the list of items on the right, and the totals below both. */
+export const wornLayout = (gear, table, totals) => `
+  <div class="worn-layout">${gear}<div class="table-wrapper"><table class="data-table">${table}</table></div></div>
+  <div class="stats-bar">${[...STATS, 'total'].map((s) => `<div class="stat-box ${s}"><span class="label">${STAT_LABELS[s] ?? 'Total'}</span><span class="val">${formatNumber(totals?.[s] ?? 0)}</span></div>`).join('')}</div>`;
+
+/** A setup as worn, to look at; Build My Own has its own list with controls. */
+export function setupView(setup) {
+  const worn = wornItems(setup);
+  const cells = (stats) => STATS.map((s) => `<td>${formatNumber(stats[s])}</td>`).join('');
+  return wornLayout(setupGearHtml(setup), `
+    <thead><tr><th>Slot</th><th>Lvl</th><th>Item</th><th>Hell Forge</th>${STATS.map((s) => `<th class="stat-${s}">${STAT_LABELS[s]}</th>`).join('')}</tr></thead>
+    <tbody>${dataset.slots.map((slot) => {
+      const item = worn.get(slot);
+      return `<tr${setup.customItemsBySlot[slot] ? ' class="plus-one-row"' : ''}><td><span class="slot-pill">${slot}</span></td>${item
+        ? `<td>${item.level}</td><td>${nameHtml(item)}</td><td>${itemsById.has(item.id) ? forgeOf(setup, slot) : '<span class="muted">Included</span>'}</td>${cells(item)}`
+        : `<td></td><td><span class="muted">Empty</span></td><td></td>${'<td></td>'.repeat(STATS.length)}`}</tr>`;
+    }).join('')}</tbody>
+    <tfoot>${setup.sets.map((set) => `<tr><th colspan="4" scope="row">Set bonus: ${nameHtml(set)} (Lvl ${set.level})</th>${cells(set.bonus)}</tr>`).join('')}</tfoot>`, setup.totals);
+}
+
 export function formatMoves(moves) {
   return moves.map((id) => movesById.get(id).name).join(', ');
 }

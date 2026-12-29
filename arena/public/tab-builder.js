@@ -1,8 +1,8 @@
 /** Build My Own: choose sets and items, and see how the result does. */
 import {
   ARENA, CANCELLED, GAME_ARENA, IS_PVP, MAX_FORGE, STATS, STAT_LABELS, WITH_MOVES, attempt, averageWinPct, calculateEffectiveSetStats, clampNumber,
-  computeMatchups, computeWinRate, dataset, describeStats, escapeHtml, formatNumber, itemsById, keepFields, loadMeta, nameHtml, normalizeItem,
-  normalizeMoves, normalizeSetup, openItemPicker, plusOneStats, rarityClass, renderMatchups, renderMoveEditor, saveSetups, saved, settings, showToast,
+  computeMatchups, computeWinRate, dataset, describeStats, escapeHtml, formatNumber, gearHtml, itemsById, keepFields, loadMeta, nameHtml, normalizeItem,
+  normalizeMoves, normalizeSetup, openItemPicker, plusOneStats, rarityClass, renderMatchups, renderMoveEditor, saveSetups, saved, settings, showToast, wornLayout,
 } from './arena-core.js';
 
 const { completeSets, MOVE } = window.ArenaEngine;
@@ -146,7 +146,6 @@ export function renderBuilder() {
         : IS_PVP ? 'Stats without buffs. Beat a Player shows how this setup does against an opponent.'
           : setup.matchups ? `Wins ${averageWinPct(setup).toFixed(0)}% overall against the strongest level ${rules.maxLevel} opponents` : problem || 'Calculating the strongest opponents…';
   const worn = new Map([...equipped].map(([slot, { item, forge }]) => [slot, plusOneStats(item, forge)]));
-  const sumRow = (label, value, last = '') => `<tr><th colspan="5" scope="row">${label}</th>${STATS.map((s) => `<td class="stat-${s}">${formatNumber(value(s))}</td>`).join('')}<td>${last}</td></tr>`;
   const other = saved.list.find((s) => s.id === compareId);
   document.getElementById('builderView').innerHTML = `
     <div class="setup-card-top">
@@ -155,32 +154,31 @@ export function renderBuilder() {
     </div>
     ${setup?.matchups ? renderMatchups(setup) : ''}
     ${renderMoveEditor({ moves: builderMoves }, 0)}
-    <div class="table-wrapper"><table class="data-table">
+    ${wornLayout(gearHtml(worn, (slot) => equipped.get(slot).forge), `
       <thead><tr><th>Slot</th><th aria-label="Icon"></th><th>Lvl</th><th>Item</th><th>Hell Forge
         ${worn.size > 0 ? `<select data-builder-forge-all aria-label="Hell Forge of all items"><option value="">All…</option>${Array.from({ length: MAX_FORGE + 1 }, (_, level) => `<option>${level}</option>`).join('')}</select>` : ''}</th>${STATS.map((s) => `<th class="stat-${s}">${STAT_LABELS[s]}</th>`).join('')}<th></th></tr></thead>
       <tbody>${dataset.slots.map((slot) => {
         const item = worn.get(slot);
         const forge = equipped.get(slot)?.forge;
         return `<tr><td><span class="slot-pill">${slot}</span></td>
-          <td><span class="item-icon">${itemsById.has(item?.id) ? `<img src="https://cdn2.fallensword.com/items/${itemsById.get(item.id).id}.gif" alt="" referrerpolicy="no-referrer" />` : ''}</span></td>
+          <td><span class="item-icon">${itemsById.has(item?.id) ? `<img src="https://cdn2.fallensword.com/items/${itemsById.get(item.id).id}.gif" alt="" loading="lazy" referrerpolicy="no-referrer" />` : ''}</span></td>
           <td>${item?.level ?? ''}</td><td>${item ? nameHtml(item) : '<span class="muted">Empty</span>'}</td>
           <td>${!item ? '' : !itemsById.has(item.id) ? '<span class="muted">Included</span>' : `<select data-builder-forge="${slot}" aria-label="Hell Forge of ${slot}">${Array.from({ length: MAX_FORGE + 1 }, (_, level) => `<option ${level === forge ? 'selected' : ''}>${level}</option>`).join('')}</select>`}</td>
           ${STATS.map((s) => `<td>${item ? formatNumber(item[s]) : ''}</td>`).join('')}
           <td><button class="btn btn-secondary btn-sm" data-builder-pick="${slot}" aria-label="Choose ${slot}">Choose…</button>
             ${item ? `<button class="btn btn-secondary btn-sm" data-builder-remove="${slot}" aria-label="Remove ${slot}">Remove</button>` : ''}</td></tr>`;
       }).join('')}</tbody>
-      ${setup ? `<tfoot>${setup.sets.map((set) => sumRow(`Set bonus: ${nameHtml(set)}`, (s) => set.bonus[s], `<button class="btn btn-secondary btn-sm" data-builder-remove-set="${set.id}" aria-label="Remove ${escapeHtml(set.name)}">Remove set</button>`)).join('')}${sumRow('Total', (s) => setup.totals[s])}${other ? compareRows(setup, other) : ''}</tfoot>` : ''}
-    </table></div>
+      ${setup ? `<tfoot>${setup.sets.map((set) => `<tr><th colspan="5" scope="row">Set bonus: ${nameHtml(set)}</th>${STATS.map((s) => `<td class="stat-${s}">${formatNumber(set.bonus[s])}</td>`).join('')}<td><button class="btn btn-secondary btn-sm" data-builder-remove-set="${set.id}" aria-label="Remove ${escapeHtml(set.name)}">Remove set</button></td></tr>`).join('')}</tfoot>` : ''}`, setup?.totals)}
     ${setup ? compareControl(setup, other) : ''}`;
 }
 
 function compareRows(setup, other) {
-  const row = (label, cell) => `<tr><th colspan="5" scope="row">${label}</th>${STATS.map(cell).join('')}<td></td></tr>`;
-  return row(`#${other.number} ${escapeHtml(other.name)}`, (s) => `<td>${formatNumber(other.totals[s])}</td>`)
-    + row('Your build has', (s) => {
+  const row = (label, cell) => `<tr><th scope="row">${label}</th>${STATS.map(cell).join('')}</tr>`;
+  return `<div class="table-wrapper"><table class="data-table"><thead><tr><th></th>${STATS.map((s) => `<th class="stat-${s}">${STAT_LABELS[s]}</th>`).join('')}</tr></thead><tbody>${row(`#${other.number} ${escapeHtml(other.name)}`, (s) => `<td>${formatNumber(other.totals[s])}</td>`)}${
+    row('Your build has', (s) => {
       const more = setup.totals[s] - other.totals[s];
       return `<td class="${more > 0 ? 'text-ok' : more < 0 ? 'text-warn' : 'muted'}">${more > 0 ? '+' : ''}${formatNumber(more)}</td>`;
-    });
+    })}</tbody></table></div>`;
 }
 
 function compareControl(setup, other) {
@@ -189,6 +187,7 @@ function compareControl(setup, other) {
   return `
     <div class="compare">
       <label>Compare with <select data-builder-compare><option value="">a saved setup…</option>${saved.list.map((s) => `<option value="${escapeHtml(s.id)}" ${s === other ? 'selected' : ''}>#${s.number} ${escapeHtml(s.name)}</option>`).join('')}</select></label>
+      ${other ? compareRows(setup, other) : ''}
       ${other && !IS_PVP ? `<p>Your build wins <strong>${versus.toFixed(0)}%</strong> of fights against #${other.number}.${setup.matchups ? ` Against the strongest opponents, yours wins <strong>${averageWinPct(setup).toFixed(0)}%</strong> and #${other.number} wins <strong>${theirs.toFixed(0)}%</strong>.` : ''}</p>` : ''}
     </div>`;
 }

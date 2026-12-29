@@ -1,7 +1,7 @@
 /** Saved Setups and the 1v1 simulator. */
 import {
-  ARENA, IS_PVP, api, applyFilters, attempt, clampNumber, escapeHtml, filterBar, forgeText, formatMoves, formatNumber, keepFields, nameHtml,
-  normalizeSetup, parseImport, saveSetups, saved, savedChanged, showToast,
+  ARENA, IS_PVP, api, applyFilters, attempt, clampNumber, escapeHtml, filterBar, forgeText, formatMoves, formatNumber, formatStats, keepFields,
+  normalizeSetup, parseImport, saveSetups, saved, savedChanged, setupView, showToast,
 } from './arena-core.js';
 import { openInBuilder } from './tab-builder.js';
 
@@ -56,37 +56,23 @@ function updateSavedSetupsUI() {
   if (saved.list.length === 0) {
     container.innerHTML = `<p class="muted">No saved setups yet. ${IS_PVP ? 'Save one from Build My Own.' : 'Save a build from the Setup Optimizer tab, or press "Add strongest opponents".'}</p>`;
   } else {
+    const open = new Set([...container.querySelectorAll('details[open]')].map((card) => card.dataset.id)); // the list is drawn again
     container.innerHTML = applyFilters('saved', saved.list.map((item, idx) => ({ ...item, idx, level: item.rulesSnapshot.maxLevel, stats: item.totals }))).map(({ idx, ...item }) => {
       const customItems = Object.entries(item.customItemsBySlot || {});
-      const customText = customItems.length > 0
-        ? ` + [+1 ${customItems.map(([slot, it]) => `${slot}: ${it.name}`).join(', ')}]`
-        : '';
       const bisTag = item.isBisPlusOne && customItems.length === 0
         ? ` | BiS +1 (${escapeHtml(item.openSlots[0])})`
         : '';
       return `
-        <article class="setup-card">
-          <div class="setup-card-top">
-            <div>
-              <strong>#${item.number} ${escapeHtml(item.name)}</strong>
-              <div class="muted">Max Lvl ${item.rulesSnapshot?.maxLevel ?? '?'} | ${forgeText(item)} | ${item.slotsUsed + customItems.length}/9 slots${bisTag}</div>
-            </div>
-            <div class="button-group">
-              <button class="btn btn-secondary btn-sm" data-saved-open="${idx}">Open in builder</button>
-              <button class="btn btn-danger btn-sm delete-saved-btn" data-saved-index="${idx}">Delete</button>
-            </div>
+        <details class="setup-card" data-id="${escapeHtml(item.id)}" ${open.has(item.id) ? 'open' : ''}>
+          <summary><strong>#${item.number} ${escapeHtml(item.name)}</strong>
+            <span class="muted">Max Lvl ${item.rulesSnapshot?.maxLevel ?? '?'} | ${forgeText(item)} | ${item.slotsUsed + customItems.length}/9 slots${bisTag} | ${formatStats(item.totals)}</span></summary>
+          <div class="button-group">
+            <button class="btn btn-secondary btn-sm" data-saved-open="${idx}">Open in builder</button>
+            <button class="btn btn-danger btn-sm delete-saved-btn" data-saved-index="${idx}">Delete</button>
           </div>
-          <div class="stats-bar">
-            <div class="stat-box att"><span class="label">Att</span><span class="val">${formatNumber(item.totals.att)}</span></div>
-            <div class="stat-box def"><span class="label">Def</span><span class="val">${formatNumber(item.totals.def)}</span></div>
-            <div class="stat-box arm"><span class="label">Arm</span><span class="val">${formatNumber(item.totals.arm)}</span></div>
-            <div class="stat-box dam"><span class="label">Dam</span><span class="val">${formatNumber(item.totals.dam)}</span></div>
-            <div class="stat-box hp"><span class="label">HP</span><span class="val">${formatNumber(item.totals.hp)}</span></div>
-            <div class="stat-box"><span class="label">Total</span><span class="val">${formatNumber(item.totals.total)}</span></div>
-          </div>
-          <div class="muted">${item.sets.map((s) => `${nameHtml(s)} (Lvl ${s.level})`).join(' + ')}${escapeHtml(customText)}</div>
+          ${setupView(item)}
           ${item.moves ? `<div class="muted">Moves: ${escapeHtml(formatMoves(item.moves))}</div>` : ''}
-        </article>
+        </details>
       `;
     }).join('');
   }

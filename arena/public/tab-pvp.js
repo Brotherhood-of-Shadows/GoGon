@@ -1,14 +1,13 @@
 /** Beat a Player: PvP outside the arena, with buffs and enhancements (pvp.js). Also works out what an opponent wears from the stats on their profile. */
 import {
   CANCELLED, MAX_FORGE, STATS, calculateEffectiveSetStats, clampNumber, dataset, escapeHtml, forgeItem, formatNumber, itemsById,
-  loadBuilds, nameHtml, normalizeSetup, plusOneStats, rarityClass, settings, setupData, toResult,
+  loadBuilds, nameHtml, normalizeSetup, plusOneStats, settings, setupData, setupGearHtml, toResult,
 } from './arena-core.js';
 import { builtSetup, equipped, openInBuilder } from './tab-builder.js';
 
 const PVP = window.PvpEngine;
 const PVP_KEY = 'gogon_arena_pvp';
 const FULL_NAMES = { att: 'Attack', def: 'Defense', arm: 'Armor', dam: 'Damage', hp: 'Health' };
-const GAME_ORDER = ['Gloves', 'Helmet', 'Amulet', 'Weapon', 'Armor', 'Shield', 'Ring', 'Boots', 'Rune']; // as a profile shows them
 const GOOD_MATCH = 0.05; // how far off the stats may be, as a share of their sum, before the found gear is not trusted
 const form = document.getElementById('pvpForm');
 const status = document.getElementById('pvpStatus');
@@ -338,27 +337,12 @@ async function run(hardest) {
 // --- Results ---
 const pct = (value) => `${(value * 100).toFixed(0)}%`;
 
-/** The nine slots as a profile shows them, with the Hell Forge of each item. */
-function gearHtml(setup) {
-  const worn = new Map([...setup.sets.flatMap((s) => s.pieces), ...Object.values(setup.customItemsBySlot)].map((it) => [it.slot, it]));
-  return `<div class="gear">${GAME_ORDER.map((slot) => {
-    const item = worn.get(slot);
-    if (!item) return `<div class="gear-slot"><span class="muted">${slot}</span></div>`;
-    const known = Number.isInteger(item.id) ? item : itemsById.get(item.id);
-    const forge = setup.forgeBySlot[slot] ?? setup.rulesSnapshot.hellForgeLevel;
-    const name = `${item.name} (level ${item.level} ${slot})`;
-    return `<div class="gear-slot ${escapeHtml(rarityClass((known ?? item).rarity))}" title="${escapeHtml(name)}">
-      ${known ? `<img src="https://cdn2.fallensword.com/items/${known.id}.gif" alt="${escapeHtml(name)}" referrerpolicy="no-referrer" />
-      <span class="gear-forge" aria-label="Hell Forge ${forge}">${'◆'.repeat(forge)}</span>` : `<span>${escapeHtml(item.name)}</span>`}</div>`;
-  }).join('')}</div>`;
-}
-
 function cardHtml({ setup, profile, red, naked, enh, win, none }, title, note = '') {
   const names = [...setup.sets, ...Object.values(setup.customItemsBySlot)].map((it) => `<li>${nameHtml(itemsById.get(it.id) ?? it)} <span class="muted">${it.level}</span></li>`).join('');
   const works = PVP.ENHANCEMENTS.map((name, i) => (enh[i] > 0 ? `${name} ${enh[i]}` : '')).filter(Boolean).join(', ');
   return `<article class="setup-card pvp-card">
     <h4>${title}</h4>${win === undefined ? '' : `<p><strong class="pvp-win">${pct(win)}</strong> wins <span class="muted">${pct(none)} unresolved</span></p>`}${note}
-    <div class="pvp-worn">${gearHtml(setup)}<ul>${names}</ul></div>
+    <div class="pvp-worn">${setupGearHtml(setup)}<ul>${names}</ul></div>
     <dl class="profile">${STATS.map((s) => `<div><dt>${FULL_NAMES[s]}</dt><dd>${formatNumber(profile[s])} <span class="red-stat">(+${formatNumber(red[s])})</span></dd></div>`).join('')}</dl>
     ${win === undefined ? `<p class="muted">Their own points, with no gear: ${STATS.map((s) => `${FULL_NAMES[s]} ${formatNumber(naked[s])}`).join(', ')}</p>` : ''}
     ${works ? `<p class="muted">Enhancements: ${works}</p>` : ''}

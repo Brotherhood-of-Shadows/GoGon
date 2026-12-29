@@ -1,8 +1,8 @@
 /** Setup Optimizer: the strongest opponents for the rules, then your best builds against them. */
 import {
-  CANCELLED, GAME_ARENA, STATS, STAT_LABELS, WITH_MOVES, attempt, averageWinPct, calculateEffectiveSetStats, clampNumber, computeMatchups, dataset,
+  CANCELLED, GAME_ARENA, STATS, STAT_LABELS, WITH_MOVES, attempt, averageWinPct, clampNumber, computeMatchups, dataset,
   describeStats, escapeHtml, formatMoves, formatNumber, keepFields, loadBuilds, loadMeta, nameHtml, normalizeMoves, normalizeSetup,
-  openItemPicker, plusOneText, recall, remember, renderMatchups, renderMoveEditor, saveSetups, saved, setupData, showToast, sumSetupStats, toResult,
+  openItemPicker, plusOneText, recall, remember, renderMatchups, renderMoveEditor, saveSetups, saved, setupData, setupView, showToast, sumSetupStats, toResult,
 } from './arena-core.js';
 
 let latestOptimizerResults = [];
@@ -169,41 +169,6 @@ function renderOptimizerCards() {
           ? `<span class="bis-badge">Open Slots: ${escapeHtml(res.openSlots.join(', '))}</span>`
           : '<span class="muted" style="margin-left:8px;">9/9 Full</span>');
 
-    const setRowsHtml = res.sets.map((s) => {
-      const eff = calculateEffectiveSetStats(s, res.rulesSnapshot.hellForgeLevel);
-      return `
-        <tr>
-          <td>${s.level}</td>
-          <td>${nameHtml(s)}</td>
-          <td>${escapeHtml(s.rarity)}</td>
-          <td>${escapeHtml(s.slots.join(', '))}</td>
-          <td>${formatNumber(eff.att)}</td>
-          <td>${formatNumber(eff.def)}</td>
-          <td>${formatNumber(eff.arm)}</td>
-          <td>${formatNumber(eff.dam)}</td>
-          <td>${formatNumber(eff.hp)}</td>
-        </tr>
-      `;
-    }).join('');
-
-    const plusOneRowsHtml = res.openSlots.map((slotName) => {
-      const item = res.customItemsBySlot?.[slotName];
-      if (!item) return '';
-      return `
-        <tr class="plus-one-row">
-          <td>${item.level || '+1'}</td>
-          <td>${nameHtml({ name: item.name || `Custom +1 ${slotName}`, rarity: item.rarity })}</td>
-          <td>+1 Item</td>
-          <td>${escapeHtml(slotName)}</td>
-          <td>${formatNumber(item.att)}</td>
-          <td>${formatNumber(item.def)}</td>
-          <td>${formatNumber(item.arm)}</td>
-          <td>${formatNumber(item.dam)}</td>
-          <td>${formatNumber(item.hp)}</td>
-        </tr>
-      `;
-    }).join('');
-
     // Inline customization block showing ONLY the available open slot(s)
     let inlineCustomizerHtml = '';
     if (res.openSlots.length > 0) {
@@ -252,31 +217,12 @@ function renderOptimizerCards() {
           </div>
         </div>
 
-        <div class="stats-bar">
-          <div class="stat-box att"><span class="label">Attack (+1)</span><span class="val">${formatNumber(res.totals.att)}</span></div>
-          <div class="stat-box def"><span class="label">Defense (+1)</span><span class="val">${formatNumber(res.totals.def)}</span></div>
-          <div class="stat-box arm"><span class="label">Armor (+1)</span><span class="val">${formatNumber(res.totals.arm)}</span></div>
-          <div class="stat-box dam"><span class="label">Damage (+1)</span><span class="val">${formatNumber(res.totals.dam)}</span></div>
-          <div class="stat-box hp"><span class="label">HP (+10)</span><span class="val">${formatNumber(res.totals.hp)}</span></div>
-          <div class="stat-box"><span class="label">Total</span><span class="val">${formatNumber(res.totals.total)}</span></div>
-        </div>
-
         ${renderMatchups(res)}
         ${renderMoveEditor(res, idx)}
 
         ${inlineCustomizerHtml}
 
-        <div class="table-wrapper">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Lvl</th><th>Set / +1 Item</th><th>Rarity</th><th>Slots</th>
-                <th>Att</th><th>Def</th><th>Arm</th><th>Dam</th><th>HP</th>
-              </tr>
-            </thead>
-            <tbody>${setRowsHtml}${plusOneRowsHtml}</tbody>
-          </table>
-        </div>
+        ${setupView(res)}
       </article>
     `;
   }).join('');
