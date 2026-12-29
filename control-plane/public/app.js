@@ -36,6 +36,8 @@ function fmtAgo(ms) {
 
 function showBanner(message, kind = 'error') {
     const b = document.getElementById('banner');
+    const dialog = document.querySelector('dialog[open]'); // it would cover the banner
+    if (dialog) dialog.prepend(b); else document.querySelector('.topbar').after(b);
     b.textContent = message;
     b.className = `banner banner-${kind}`;
     b.hidden = !message;
@@ -497,17 +499,35 @@ function renderManualFields() {
     document.getElementById('manual-entry-save').textContent = manualEdit ? 'Save changes' : 'Add incomplete entry';
     document.getElementById('manual-entry-cancel').hidden = !manualEdit;
     document.getElementById('manual-entry-open').hidden = Boolean(manualEdit);
+    document.getElementById('manual-entry-intro').hidden = Boolean(manualEdit);
     document.getElementById('mf-kind').disabled = Boolean(manualEdit);
     document.getElementById('manual-entry-title').textContent = manualEdit ? `Edit ${kind.replace('_', ' ')}` : 'Add a catalog entry';
     document.querySelector('#manual-entry-form .field-error').hidden = true;
 }
+
+function openCatalogDialog() {
+    const dialog = document.getElementById('catalog-dialog');
+    if (!dialog.open) dialog.showModal();
+}
+
+/** Puts the form back in its own tab, ready for a new entry. */
+function endManualEdit() {
+    if (!manualEdit) return;
+    manualEdit = null;
+    renderManualFields();
+    document.getElementById('catalog-manual').append(document.getElementById('manual-entry'));
+}
+
+const mayDiscardEdit = () => !manualEdit?.dirty || window.confirm('Discard your changes to this entry?');
 
 async function editCatalogEntity(kind, key) {
     try {
         const entry = await api('GET', `/api/catalog/entities/${encodeURIComponent(kind)}/${encodeURIComponent(key)}/edit`);
         manualEdit = { kind, key, ...entry };
         [...document.querySelectorAll('#mf-kind option')].find(option => option.value === kind).selected = true;
-        await openCatalogTab('manual');
+        await loadManualForm();
+        document.getElementById('catalog-detail').replaceChildren(document.getElementById('manual-entry'));
+        openCatalogDialog();
         document.getElementById('mf-name')?.focus();
     } catch (e) { showBanner(fieldMessage(e)); }
 }
@@ -687,7 +707,7 @@ async function showEntity(kind, key) {
         d.catalog ? el('div', { class: 'muted' }, `First seen ${fmtTime(d.catalog.firstSeenAt)}; last seen ${fmtTime(d.catalog.lastSeenAt)}; verified ${fmtTime(d.catalog.verifiedAt)}`) : null,
         d.guide ? el('div', { class: 'muted' }, `Guide detail: ${d.guide.status}; checked ${fmtTime(d.guide.checkedAt)}; next check ${fmtTime(d.guide.nextCheckAt)}`) : null,
         fields, ...relations, el('h3', {}, 'Provenance (newest first)'), el('div', { class: 'table-wrap' }, provenance));
-    box.hidden = false;
+    openCatalogDialog();
 }
 
 /** Guide status and jobs come with every dashboard state update (SSE). */
@@ -960,7 +980,19 @@ document.getElementById('item-discovery-run').addEventListener('click', async ()
 document.getElementById('item-discovery-refresh').addEventListener('click', () => loadItemDiscovery());
 
 document.getElementById('mf-kind').addEventListener('change', () => { manualEdit = null; renderManualFields(); });
-document.getElementById('manual-entry-cancel').addEventListener('click', () => { manualEdit = null; renderManualFields(); });
+document.getElementById('manual-entry-cancel').addEventListener('click', () => {
+    if (!mayDiscardEdit()) return;
+    const { kind, key } = manualEdit;
+    endManualEdit();
+    showEntity(kind, key);
+});
+const markEdited = () => { if (manualEdit) manualEdit.dirty = true; };
+document.getElementById('manual-entry-fields').addEventListener('input', markEdited);
+document.getElementById('manual-entry-fields').addEventListener('click', event => { if (event.target.closest('button')) markEdited(); });
+const catalogDialog = document.getElementById('catalog-dialog');
+document.getElementById('catalog-dialog-close').addEventListener('click', () => { if (mayDiscardEdit()) catalogDialog.close(); });
+catalogDialog.addEventListener('cancel', event => { if (!mayDiscardEdit()) event.preventDefault(); }); // Escape
+catalogDialog.addEventListener('close', endManualEdit);
 document.getElementById('manual-entry-open').addEventListener('click', async () => {
     const id = fieldValue('mf-id').trim();
     if (!/^[1-9]\d{0,17}$/.test(id)) { showBanner('Enter the existing entry ID first.'); return; }
@@ -997,11 +1029,13 @@ document.getElementById('manual-entry-form').addEventListener('submit', async ev
         const labels = Object.keys(fieldStates).length ? { fieldStates } : {};
         if (editing) {
             const result = await api('POST', `/api/catalog/entities/${encodeURIComponent(kind)}/${encodeURIComponent(editing.key)}/edit`, { record, version: editing.version, ...labels });
-            manualEdit = null;
-            await showEntity(kind, result.key);
-        } else await api('POST', '/api/catalog/manual-entries', { kind, record, ...labels });
-        renderManualFields();
-        document.getElementById('mf-id')?.focus();
+            endManualEdit();
+            await Promise.all([showEntity(kind, result.key), loadEntities()]);
+        } else {
+            await api('POST', '/api/catalog/manual-entries', { kind, record, ...labels });
+            renderManualFields();
+            document.getElementById('mf-id')?.focus();
+        }
         showBanner(editing ? 'Changes saved.' : `${kind.replace('_', ' ')} #${record.id} added as incomplete. Ready for the next entry.`, 'ok');
         await loadCatalogSummary();
     } catch (e) { error.textContent = fieldMessage(e); error.hidden = false; }
@@ -1011,7 +1045,6 @@ document.getElementById('manual-entry-form').addEventListener('submit', async ev
 document.getElementById('catalog-filter').addEventListener('submit', (event) => {
     event.preventDefault();
     Object.assign(catalogView, { kind: fieldValue('cf-kind'), q: fieldValue('cf-q').trim(), completeness: fieldValue('cf-completeness'), page: 1 });
-    document.getElementById('catalog-detail').hidden = true;
     loadEntities();
 });
 document.getElementById('cf-prev').addEventListener('click', () => { catalogView.page = Math.max(1, catalogView.page - 1); loadEntities(); });

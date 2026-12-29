@@ -76,6 +76,11 @@ before(async () => {
     // Native HTMLTextAreaElement.type is read-only. Linkedom allows assignment, which previously
     // hid a browser exception when rendering the creature description and left item fields visible.
     Object.defineProperty(dom.window.HTMLTextAreaElement.prototype, 'type', { configurable: true, get: () => 'textarea', set: undefined });
+    // linkedom has no modal dialogs
+    Object.assign(dom.document.getElementById('catalog-dialog'), {
+        showModal() { this.setAttribute('open', ''); },
+        close() { this.removeAttribute('open'); this.dispatchEvent(new dom.window.Event('close')); },
+    });
     const sources = [];
     const location = { assign: url => { location.assigned = url; } };
     const fetch = async (url, init = {}) => {
@@ -251,7 +256,7 @@ test('AC-CAT-007: browse renders hostile names and details as text, with coverag
     click($('#catalog-entities tr'));
     await flush();
     const detail = $('#catalog-detail');
-    assert.equal(detail.hidden, false);
+    assert.equal($('#catalog-dialog').hasAttribute('open'), true, 'details float above the list');
     assert.equal(detail.querySelector('img'), null);
     assert.equal(detail.querySelector('script'), null);
     assert.equal(detail.querySelector('b'), null);
@@ -265,7 +270,7 @@ test('existing entries open prefilled structured fields, retain failed edits, an
     assert.ok(edit);
     click(edit);
     await flush();
-    assert.equal($('#catalog-manual').hidden, false);
+    assert.ok($('#catalog-dialog #manual-entry-form'), 'editing stays in the same window');
     assert.equal($('#mf-id').readOnly, true);
     assert.equal($('#mf-kind').disabled, true);
     assert.equal($('#mf-name').value, HOSTILE);
@@ -299,6 +304,22 @@ test('existing entries open prefilled structured fields, retain failed edits, an
     assert.equal($('#mf-id').readOnly, false);
     assert.equal($('#mf-kind').disabled, false);
     assert.equal($('#manual-entry-cancel').hidden, true);
+});
+
+test('closing an edit asks before it discards changes, and puts the form back', async () => {
+    $('#mf-id').value = '7001';
+    click($('#manual-entry-open'));
+    await flush();
+    const asked = [];
+    ui.dom.window.confirm = text => { asked.push(text); return asked.length > 1; };
+    $('#manual-entry-fields').dispatchEvent(new ui.Event('input'));
+    click($('#catalog-dialog-close'));
+    assert.equal($('#catalog-dialog').hasAttribute('open'), true, 'kept');
+    click($('#catalog-dialog-close'));
+    assert.equal(asked.length, 2);
+    assert.equal($('#catalog-dialog').hasAttribute('open'), false);
+    assert.ok($('#catalog-manual #manual-entry-form'));
+    assert.equal($('#mf-kind').disabled, false);
 });
 
 test('a single stat can be unlocked for Guide updates without rewriting the record', async () => {
