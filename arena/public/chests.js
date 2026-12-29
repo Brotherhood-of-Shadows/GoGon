@@ -72,6 +72,52 @@
       ], list, 'found'));
   }
 
+  const ROUTE_KEY = 'gogon_chest_route';
+  const MAX_MOVES = 8; // after each teleport
+  // shortcut: event chests are known by name, as both so far are Mystic crates; list them here if an event brings another
+  const isEvent = (chest) => chest.startsWith('Mystic ');
+  const CHEST_GROUPS = { normal: ['Normal chests', (chest) => !isEvent(chest)], all: ['Normal and event chests', () => true], event: ['Event chests only', isEvent] };
+
+  async function routePage() {
+    let map;
+    try { map = await window.Site.get('chest-map'); } catch { view.replaceChildren(back(), 'The site did not answer. Reload the page to try again.'); return; }
+    const names = new Map(map.realms.map(([id, name]) => [id, name]));
+    const saved = window.Site.settings.load(ROUTE_KEY);
+    const number = (name, label, max, value) => el('label', {}, label, ' ', el('input', { type: 'number', name, min: 1, max, required: true, value: saved[name] ?? value }));
+    const chests = group(rows, 'chest').map((entry) => entry[0].chest).sort((a, b) => a.localeCompare(b, 'en'));
+    const pick = el('select', { name: 'chest' }, Object.entries(CHEST_GROUPS).map(([value, [label]]) => el('option', { value }, label)),
+      el('optgroup', { label: 'One chest' }, chests.map((name) => el('option', { value: name }, name))));
+    if (saved.chest in CHEST_GROUPS || chests.includes(saved.chest)) pick.value = saved.chest;
+    const results = el('div', { 'aria-live': 'polite' });
+    const form = el('form', { className: 'filter-bar' }, number('min', 'From level', 10000, 1), number('max', 'To your level', 10000, ''), number('stops', 'Teleports', 20, 5),
+      el('label', {}, 'Chests ', pick), el('button', { type: 'submit', className: 'btn btn-primary' }, 'Plan my route'));
+
+    function draw() {
+      const values = Object.fromEntries(new FormData(form));
+      window.Site.settings.save(ROUTE_KEY, values);
+      const wanted = CHEST_GROUPS[values.chest]?.[1] ?? ((chest) => chest === values.chest);
+      const finds = new Map();
+      for (const row of rows) if (row.realmId !== null && wanted(row.chest)) finds.set(row.realmId, (finds.get(row.realmId) ?? 0) + row.found);
+      const route = window.ChestRoute.planRoute({ ...map, finds, minLevel: Number(values.min), maxLevel: Number(values.max), stops: Number(values.stops), moves: MAX_MOVES });
+      if (!route.length) { results.replaceChildren(el('p', {}, 'No chest has been found in realms of these levels.')); return; }
+      const walked = new Set();
+      const step = (id) => {
+        const again = walked.has(id);
+        walked.add(id);
+        return [' → ', link('realm', names.get(id)), again ? ' (walk back)' : finds.has(id) ? ` (${finds.get(id)})` : ''];
+      };
+      results.replaceChildren(
+        el('p', { className: 'answer' }, `${count(route.reduce((sum, stop) => sum + stop.found, 0), 'chest')} found so far along this route. The number after a realm is how many were found there.`),
+        el('ol', {}, route.map(({ area, path, found }) => el('li', {}, el('strong', {}, `Teleport to ${area.name}`), ` (level ${show(area.level)}, ${count(found, 'chest')})`,
+          el('p', {}, 'Walk', path.map(step), '. Then go back to Krul Island.')))),
+      );
+    }
+    form.addEventListener('submit', (event) => { event.preventDefault(); draw(); });
+    view.replaceChildren(back(), el('h2', {}, 'Plan a chest route'),
+      el('p', {}, `Teleport from Krul Island, walk up to ${MAX_MOVES} realms, go back and teleport again.`), form, results);
+    if (form.checkValidity()) draw();
+  }
+
   function searchPage() {
     const search = el('input', { type: 'search', placeholder: 'Type a chest or a realm', 'aria-label': 'Type a chest or a realm', autofocus: true });
     const results = el('div', { 'aria-live': 'polite' });
@@ -98,13 +144,14 @@
       ].flat());
     }
     search.addEventListener('input', draw);
-    view.replaceChildren(search, results);
+    view.replaceChildren(el('p', {}, el('a', { href: 'chests?route' }, 'Plan a chest route →')), search, results);
     draw();
   }
 
   const [chest, realm] = [params.get('chest'), params.get('realm')];
   const list = rows.filter((row) => (chest ? same(row.chest, chest) : realm ? same(row.realm, realm) : false));
-  if (list.length) (chest ? chestPage : realmPage)(list);
+  if (params.has('route')) routePage();
+  else if (list.length) (chest ? chestPage : realmPage)(list);
   else if (chest || realm) view.replaceChildren(back(), el('p', {}, `No chest has been recorded for ${chest ?? realm} yet.`));
   else searchPage();
 })();

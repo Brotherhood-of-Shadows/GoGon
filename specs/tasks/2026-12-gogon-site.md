@@ -14,3 +14,4 @@ every page is to keep it simple: its users are not technical.
 - AC-4: the guide page filters and sorts every kind by any stored stat, type or related name, highest first unless changed.
 - AC-5: a list is read from MySQL at most every 10 minutes and filtered in the browser.
 - AC-6: view preferences stay in the browser's local storage; they can be lost without harm.
+- AC-7: the chests page plans a route: teleport to an area, walk up to 8 connected realms, return and repeat, ranked by past finds within the typed levels, for normal chests (default), normal and event chests, event chests only, or one chest.
