@@ -165,4 +165,8 @@ test('buffs and guild add up as on a real profile in four sets', () => {
   assert.deepEqual(profile({ Rage: 175 }), [25733, 106510, 1773, 80964, 1481]);
   // Epic Forge 175: its points count as gear. Each item has Damage and one other stat, so the forge's even split makes them add up
   assert.deepEqual(profile({}, stats(12548 + 563, 92641 + 3630, 0, 70653 + 563 + 3630, 0)), [23452, 110664, 1773, 85762, 1481]);
+  // The same gear with some 60 buffs; Health is exact, and Armor when the items have about 62730 Damage without set bonuses
+  const high = Object.fromEntries(['Great Vigor', 'Aura of Protection', 'Fortify', 'Rock Skin', 'Armor Boost', 'Coordinated Defense', 'Perfect Fit', 'Layered Armor'].map((name) => [name, 209]));
+  const [, , arm, , hp] = profile(high, stats(12548, 92641, 0, 62730, 0));
+  assert.deepEqual([arm, hp], [11448, 2503]);
 });

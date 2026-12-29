@@ -116,10 +116,14 @@ function builderFighter(me) {
   return { ...fighterOf(withBuffs(refs, me.levels, (slot) => equipped.get(slot).forge), me), setup };
 }
 
-/** A candidate's setup, ready to show, and the red numbers it gives: { ...candidate, setup, red }. */
+/** A candidate's setup, ready to show, what its stats are without the red numbers, and those: { ...candidate, setup, plain, red }. */
 function shown(candidate, { naked }) {
   const setup = candidate.setup ?? normalizeSetup({ ...setupData(toResult(candidate.build, candidate.rules)), name: 'PvP' });
-  return { ...candidate, setup, naked, red: byStat((s) => candidate.profile[s] - setup.totals[s] - naked[s]) };
+  // With Epic Craft on, a profile shows the whole craft in red, not only what the buff adds
+  const items = candidate.fighter.of('Epic Craft') > 0 ? candidate.build.refs.flatMap((ref) => (ref.set ? ref.set.pieces : [itemsById.get(ref.item.id) ?? ref.item])) : [];
+  const craft = byStat((s) => items.reduce((total, it) => total + (it.craft?.[s] ?? 0), 0));
+  const plain = byStat((s) => setup.totals[s] - craft[s] + naked[s]);
+  return { ...candidate, setup, naked, craft, plain, red: byStat((s) => candidate.profile[s] - plain[s]) };
 }
 
 // --- What the opponent wears ---
@@ -143,7 +147,7 @@ function withPoints(gear, red, them, plain = null) {
   const [low, high] = [PVP.ownStats(1), byStat((s) => PVP.ownStats(1)[s] + 1000)];
   const [none, some] = [redOf(low), redOf(high)];
   const worth = byStat((s) => (some[s] - none[s]) / 1000); // what one point adds to the red number
-  const wanted = byStat((s) => (plain ? plain[s] - gear.setup.totals[s] - low[s] : worth[s] > 0 ? (red[s] - none[s]) / worth[s] : 0));
+  const wanted = byStat((s) => (plain ? plain[s] - gear.plain[s] + gear.naked[s] - low[s] : worth[s] > 0 ? (red[s] - none[s]) / worth[s] : 0));
   const naked = PVP.spendPoints(level, wanted, worth);
   return shown(fighterOf(gear.build, { ...them, naked }), { naked });
 }
@@ -163,10 +167,10 @@ async function findGear(profile, red, them, job) {
     const key = STATS.map((s) => naked[s]).join();
     if (tried.has(key)) return;
     tried.add(key);
-    for (const near of await gearNear(byStat((s) => plain[s] - naked[s]), them, job, options)) {
+    for (const near of await gearNear(byStat((s) => plain[s] - naked[s] + (byFit()[0]?.craft[s] ?? 0)), them, job, options)) {
       if (found.has(gearKey(near.build))) continue;
       const gear = withPoints(near, red, them, plain);
-      found.set(gearKey(gear.build), { ...gear, off: distance(byStat((s) => gear.setup.totals[s] + gear.naked[s]), plain) / all });
+      found.set(gearKey(gear.build), { ...gear, off: distance(gear.plain, plain) / all });
     }
   };
   // Where the points went is unknown: try them split like yours, evenly, all in one stat, and unspent, then as the best gear so far suggests
@@ -278,7 +282,7 @@ async function run(hardest) {
     } else {
       gear = await (cloaked ? findGearFromRed(red, them, job) : findGear(profile, red, them, job));
       if (cloaked && gear.length === 0) throw new Error('nothing they could wear explains these red numbers');
-      const stats = cloaked ? byStat((s) => gear[0].setup.totals[s] + gear[0].naked[s] + red[s]) : profile;
+      const stats = cloaked ? byStat((s) => gear[0].plain[s] + red[s]) : profile;
       const trusted = form.elements.o_found.checked && gear[0]?.off <= GOOD_MATCH;
       target = PVP.createFighter(stats, trusted ? gear[0].enh : PVP.ENHANCEMENTS.map((_, i) => numberOf(`e_${i}`, 1000)), levelsOf('o'));
     }

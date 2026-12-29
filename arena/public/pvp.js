@@ -98,6 +98,8 @@
   // The first rounding drops float noise: 1000 x 10% must not become 101
   const share = (value, pct) => Math.ceil(Number(((value * pct) / 100).toFixed(6)));
 
+  const shareDown = (value, pct) => Math.floor(Number(((value * pct) / 100).toFixed(6)));
+
   /** One forged item with its owner's buffs. `item` is the same item before the Hell Forge. */
   function pieceStats(item, forged, levels) {
     const pct = PIECE.reduce((sum, [name, per, slot]) => sum + (slot === item.slot ? per * levelOf(levels, name) : 0), 0);
@@ -110,18 +112,19 @@
     const of = (name) => levelOf(levels, name);
     // What a buff adds goes through the guild's relics and structures on its own, apart from the stats it is taken from
     const inGuild = (value, s) => { const withRelics = value + share(value, guild.relics[s]); return withRelics + share(withRelics, guild.structures[s]); };
-    const base = (s) => share(naked[s], BASE.reduce((sum, [name, per, stats]) => sum + (stats.includes(s) ? per * of(name) : 0), 0));
+    const base = (s) => shareDown(naked[s], BASE.reduce((sum, [name, per, stats]) => sum + (stats.includes(s) ? per * of(name) : 0), 0));
     const bonus = (s) => share(Math.max(0, gear.bonus[s]), 0.05 * of('Attune')) + share(Math.max(0, gear.eliteBonus[s]), 0.1 * of('All For One'));
     const out = Object.fromEntries(STATS.map((s) => [s, inGuild(Math.max(0, gear.totals[s] + naked[s]) + guild.flat[s], s) + inGuild(bonus(s), s) + inGuild(base(s), s)]));
-    out.def += share(Math.max(0, gear.totals.att - gear.bonus.att), 0.05 * of('Defensive Aura'));
-    out.arm += share(Math.max(0, gear.totals.dam - gear.bonus.dam), 0.05 * of('Layered Armor'));
     for (const when of ['sets', 'allSet', 'complete', 'close', 'epic', 'common']) {
       for (const s of STATS) {
         const pct = GEAR.reduce((sum, [name, per, stats, rule]) => sum + (rule === when && stats.includes(s) ? per * levelOf(levels, name) * Number(gear[when]) : 0), 0);
-        // The game rounds this one down
-        out[s] += when === 'sets' ? Math.floor(Number(((out[s] * pct) / 100).toFixed(6))) : share(out[s], pct);
+        // The game rounds these two down
+        out[s] += when === 'sets' || when === 'complete' ? shareDown(out[s], pct) : share(out[s], pct);
       }
     }
+    // After the other buffs, or a real profile would show far more Armor. shortcut: where exactly is not proven, compare a profile with only these two
+    out.def += share(Math.max(0, gear.totals.att - gear.bonus.att), 0.05 * of('Defensive Aura'));
+    out.arm += share(Math.max(0, gear.totals.dam - gear.bonus.dam), 0.05 * of('Layered Armor'));
     for (const s of STATS) out[s] += share(out[s], guild.achievements[s]);
     return out;
   }
