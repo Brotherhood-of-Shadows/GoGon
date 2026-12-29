@@ -17,17 +17,18 @@ window.ChestRoutePage = (() => {
   const realmLink = (name) => el('a', { href: `chests?realm=${encodeURIComponent(name)}` }, name);
   const totals = (routes) => routes.reduce((sum, r) => ({ found: sum.found + r.found, visited: sum.visited + r.visited }), { found: 0, visited: 0 });
 
-  /** Every realm of a stop once, in walking order, with the realms walked back through before it. */
+  /** Every realm of a stop once, in walking order. way is the walk to it: where you stand, the checked realms you pass, and the realm itself. */
   function stepsOf(stops) {
     const seen = new Set();
     return stops.map(({ path }) => {
       const steps = [];
-      let back = [];
+      let way = [];
       for (const id of path) {
-        if (seen.has(id)) { back.push(id); continue; }
+        way.push(id);
+        if (seen.has(id)) continue;
         seen.add(id);
-        steps.push({ id, back });
-        back = [];
+        steps.push({ id, way, landing: steps.length === 0 });
+        way = [id];
       }
       return steps;
     });
@@ -41,11 +42,20 @@ window.ChestRoutePage = (() => {
         note),
       el('ol', { className: 'steps' }, rows));
   }
-  const walkBack = (back, names) => (back.length ? el('p', { className: 'walk-back' }, `Walk back through ${back.map((id) => names.get(id) ?? `realm ${id}`).join(', ')}`) : null);
+  /** A realm's name, level and how to walk there. */
+  function realmText({ id, way, landing }, realms, name) {
+    const nameOf = (realmId) => realms.get(realmId)?.name ?? `realm ${realmId}`;
+    const exit = (from, to) => { const spot = realms.get(from)?.spots.get(to); return `the exit${spot ? ` at (${spot.join(', ')})` : ''} to ${nameOf(to)}`; };
+    const walk = way.slice(1).map((to, i) => exit(way[i], to)).join(', then ');
+    const text = !walk ? 'The teleport brings you here' : `${landing ? `The teleport brings you to ${nameOf(way[0])}, already on your list. Take` : `From ${nameOf(way[0])}, take`} ${walk}`;
+    const level = realms.get(id)?.level ?? null;
+    return el('span', { className: 'step-text' }, el('span', { className: 'step-title' }, name, level === null ? null : el('span', { className: 'step-level' }, `Level ${show(level)}`)), el('small', {}, text));
+  }
+  const realmsOf = (map) => new Map(map.realms.map(([id, name, level, exits, spots]) => [id, { name, level, spots: new Map(exits.map((to, i) => [to, spots[i]])) }]));
   const pastChip = (n) => (n ? el('span', { className: 'chip', title: 'Chests players found here before' }, `${show(n)} found before`) : null);
 
   async function planner(view, map, rows) {
-    const names = new Map(map.realms.map(([id, name]) => [id, name]));
+    const realms = realmsOf(map);
     const saved = settings.load(KEY);
     const field = (label, control, hint) => el('label', { className: 'field' }, el('span', {}, label), control, hint ? el('small', {}, hint) : null);
     const number = (name, value, props) => el('input', { type: 'number', name, min: 1, value: saved[name] ?? value, ...props });
@@ -85,7 +95,7 @@ window.ChestRoutePage = (() => {
         problem,
         el('div', { className: 'stops' }, stops.map(({ area, found }, i) => stopCard({ area: area.name, level: area.level }, i, area.image,
           el('span', { className: 'stop-note' }, count(found, 'chest')), i === 0,
-          steps[i].map(({ id, back }) => el('li', {}, walkBack(back, names), el('div', { className: 'step' }, el('span', { className: 'step-name' }, realmLink(names.get(id))), pastChip(finds.get(id)))))))),
+          steps[i].map((step) => el('li', { className: 'step' }, el('span', { className: 'step-name' }, realmText(step, realms, realmLink(realms.get(step.id).name))), pastChip(finds.get(step.id))))))),
       );
     }
 
@@ -121,7 +131,7 @@ window.ChestRoutePage = (() => {
 
   async function checklist(view, map, id) {
     const [route, routes] = await Promise.all([get(`routes/${id}`), get('routes')]);
-    const names = new Map(map.realms.map(([realmId, name]) => [realmId, name]));
+    const realms = realmsOf(map);
     const images = new Map(map.areas.map(({ name, image }) => [name, image]));
     const visits = new Map(route.visits);
     const steps = stepsOf(route.stops);
@@ -140,13 +150,14 @@ window.ChestRoutePage = (() => {
       });
     }
 
-    function realmRow({ id: realmId, back }) {
-      const name = names.get(realmId) ?? `Realm ${realmId}`;
+    function realmRow(step) {
+      const realmId = step.id;
+      const name = realms.get(realmId)?.name ?? `Realm ${realmId}`;
       const box = el('input', { type: 'checkbox', onchange: () => set(realmId, box.checked ? visits.get(realmId) ?? 0 : null) });
       const output = el('output', { 'aria-label': `Chests found in ${name}` });
       const change = (by) => set(realmId, Math.min(999, Math.max(0, (visits.get(realmId) ?? 0) + by)));
       const less = el('button', { type: 'button', 'aria-label': `One chest less in ${name}`, onclick: () => change(-1) }, '−');
-      const row = el('div', { className: 'step' }, el('label', { className: 'step-name' }, box, el('span', {}, name)),
+      const row = el('li', { className: 'step' }, el('label', { className: 'step-name' }, box, realmText(step, realms, el('span', { className: 'realm-name' }, name))),
         el('span', { className: 'stepper' }, less, output, el('button', { type: 'button', 'aria-label': `One chest more in ${name}`, onclick: () => change(1) }, '+')));
       updates.push((next) => {
         const found = visits.get(realmId);
@@ -157,7 +168,7 @@ window.ChestRoutePage = (() => {
         row.classList.toggle('has-chest', found > 0);
         row.classList.toggle('next', realmId === next);
       });
-      return el('li', {}, walkBack(back, names), row);
+      return row;
     }
 
     const nextOf = () => all.find((realmId) => !visits.has(realmId));

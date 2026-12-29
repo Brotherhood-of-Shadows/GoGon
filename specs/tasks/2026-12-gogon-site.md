@@ -14,6 +14,6 @@ every page is to keep it simple: its users are not technical.
 - AC-4: the guide page filters and sorts every kind by any stored stat, type or related name, highest first unless changed.
 - AC-5: a list is read from MySQL at most every 10 minutes and filtered in the browser.
 - AC-6: view preferences stay in the browser's local storage; they can be lost without harm.
-- AC-7: the chests page plans a route: teleport to an area, walk up to 8 connected realms, return and repeat, ranked by past finds within the typed levels, for normal chests (default), normal and event chests, event chests only, or one chest.
+- AC-7: the chests page plans a route: teleport to an area, walk up to 8 connected realms, return and repeat, ranked by past finds within the typed levels, showing each realm's level and the way from the realm before it, for normal chests (default), normal and event chests, event chests only, or one chest.
 - AC-8: a started route is kept in the account (at most 200): realms are ticked, chests counted per realm, and routes compared by chests per 100 realms checked.
 - AC-9: item names use the game's rarity colours; creatures are coloured by rank, and chests by the key that opens them (the key's "Can Open" section in the Guide).

@@ -114,12 +114,13 @@ test('chests: one row per chest and realm, joined with the realm, unknown coordi
     ]);
 });
 
-test('chest map: teleport areas with their entry realms, and every realm with its exits', async () => {
+test('chest map: teleport areas with their entry realms, and every realm with its exits and where they are', async () => {
     await db.query("INSERT INTO master_realms (id, name, min_level, connected_realms) VALUES (61, 'Test Isle', NULL, ?), (62, 'No Way In', 40, '[]')", [JSON.stringify([{ realmId: 72, realmName: 'BEACH', minLevel: 40 }])]);
-    await db.query("INSERT INTO realms (id, name, min_level, connections) VALUES (72, 'BEACH', 40, ?)", [JSON.stringify([{ targetRealmId: 71, targetRealmName: 'DARK CAVE' }])]);
+    await db.query("INSERT INTO realms (id, name, min_level, connections, map_objects) VALUES (72, 'BEACH', 40, ?, ?)", [JSON.stringify([{ targetRealmId: 71, targetRealmName: 'Dark Cave (Hall' }, { targetRealmId: 73, targetRealmName: 'Nowhere' }]),
+        JSON.stringify([{ x: 1, y: 1, name: 'Dark Cave (Hall)' }, { x: 4, y: 0, name: 'Stairway to Dark Cave (Hall)' }])]);
     const { json } = await call('GET', '/api/chest-map', { cookie: await signIn('bob') });
     assert.deepEqual(json.areas, [{ name: 'Test Isle', level: 40, entries: [72], image: null }]);
-    assert.deepEqual(json.realms.filter(([id]) => id === 71 || id === 72), [[71, 'DARK CAVE', 40, []], [72, 'BEACH', 40, [71]]]);
+    assert.deepEqual(json.realms.filter(([id]) => id === 71 || id === 72), [[71, 'DARK CAVE', 40, [], []], [72, 'BEACH', 40, [71, 73], [[4, 0], null]]]);
     assert.equal((await call('GET', '/api/chest-map')).status, 401);
 });
 

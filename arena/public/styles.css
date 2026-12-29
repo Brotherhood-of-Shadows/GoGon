@@ -715,6 +715,15 @@ dialog.picker::backdrop { background: rgba(0, 0, 0, 0.6); }
 /* Build My Own */
 .builder-actions { margin: 12px 0; }
 .data-table select { width: auto; padding: 4px 8px; }
+.data-table .stat-att { color: var(--att); }
+.data-table .stat-def { color: var(--def); }
+.data-table .stat-arm { color: var(--arm); }
+.data-table .stat-dam { color: var(--dam); }
+.data-table .stat-hp { color: var(--hp); }
+.data-table tfoot th, .data-table tfoot td { background: var(--surface-alt); font-weight: 700; }
+.data-table tfoot tr:last-child td { font-size: 1.1rem; }
+.item-icon { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-alt); }
+.item-icon img { max-width: 28px; max-height: 28px; }
 
 /* Chest routes */
 #view a.route-button { color: #fff; text-decoration: none; }
@@ -753,10 +762,13 @@ label.step-name { cursor: pointer; }
 .step input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--success); }
 .step.next { border-left-color: var(--primary); background: rgba(79, 140, 255, 0.12); }
 .step.done { border-left-color: var(--success); }
-.step.done .step-name span { color: var(--muted); }
+.step.done .realm-name { color: var(--muted); }
 .step.has-chest { background: rgba(245, 176, 65, 0.12); border-left-color: var(--accent); }
-.step.has-chest .step-name span { color: var(--text); font-weight: 600; }
-.walk-back { margin: 0; padding: 4px 10px 4px 13px; font-size: 0.78rem; color: var(--muted); font-style: italic; }
+.step.has-chest .realm-name { color: var(--text); font-weight: 600; }
+.step-text { display: grid; gap: 2px; }
+.step-text small { font-size: 0.78rem; color: var(--muted); }
+.step-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.step-level { font-size: 0.78rem; font-weight: 600; color: var(--accent); white-space: nowrap; }
 .chip { border: 1px solid var(--border); border-radius: 99px; padding: 1px 10px; font-size: 0.78rem; color: var(--muted); white-space: nowrap; }
 .stepper { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .stepper button { width: 34px; height: 32px; border: 0; background: var(--surface-alt); color: var(--text); font-size: 1.05rem; cursor: pointer; }

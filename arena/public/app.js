@@ -956,11 +956,11 @@
   // --- Build My Own ---
   const equip = (slot, item) => equipped.set(slot, { item, forge: MAX_FORGE });
 
-  /** Every set with sortable stats; adding one replaces what is in its slots. */
+  /** Every set whose slots are all free, with sortable stats. */
   function openSetPicker() {
     const form = document.getElementById('setPickerFilters');
     const total = (s) => STATS.reduce((sum, stat) => sum + s.stats[stat], 0);
-    const sets = dataset.sets.map((s) => ({ ...s, stats: calculateEffectiveSetStats(s, MAX_FORGE) }));
+    const sets = dataset.sets.filter((s) => !s.slots.some((slot) => equipped.has(slot))).map((s) => ({ ...s, stats: calculateEffectiveSetStats(s, MAX_FORGE) }));
     const add = (set) => {
       for (const piece of set.pieces) equip(piece.slot, plusOneStats({ id: `catalog_${piece.id}` }, 0));
       document.getElementById('setPicker').close();
@@ -979,9 +979,10 @@
     const render = () => {
       const { name, min, max, slot } = Object.fromEntries(new FormData(form));
       const rows = sets.filter((s) => s.name.toLowerCase().includes(name.trim().toLowerCase()) && between(s.level, min, max) && (!slot || s.slots.includes(slot)));
-      document.getElementById('setPickerCount').textContent = `${formatNumber(rows.length)} sets.`;
+      document.getElementById('setPickerCount').textContent = `${formatNumber(rows.length)} sets${equipped.size > 0 ? ' that fit your free slots. Remove an item to free its slot' : ''}.`;
       table(document.getElementById('setPickerTable'), { columns, rows, state, onSort: render });
     };
+    form.elements.slot.replaceChildren(el('option', { value: '' }, 'Any slot'), ...dataset.slots.filter((slot) => !equipped.has(slot)).map((slot) => el('option', {}, slot)));
     form.elements.max.value = readRulesFromForm().maxLevel ?? '';
     form.oninput = render;
     render();
@@ -1009,25 +1010,30 @@
       : rules.maxLevel === null ? 'Enter your max equip level in the Setup Optimizer tab to see win chances.'
         : tooHigh.length > 0 ? `Above your max level ${rules.maxLevel}: ${tooHigh.map((it) => `${it.name} (${it.level})`).join(', ')}.`
           : setup.matchups ? `Wins ${averageWinPct(setup).toFixed(0)}% overall against the strongest level ${rules.maxLevel} opponents` : 'Calculating the strongest opponents…';
+    const worn = new Map([...equipped].map(([slot, { item, forge }]) => [slot, plusOneStats(item, forge)]));
+    const sumRow = (label, value) => `<tr><th colspan="5" scope="row">${label}</th>${STATS.map((s) => `<td class="stat-${s}">${formatNumber(value(s))}</td>`).join('')}<td></td></tr>`;
+    const ofItems = (stat) => [...worn.values()].reduce((sum, item) => sum + item[stat], 0);
     document.getElementById('builderView').innerHTML = `
       <div class="setup-card-top">
         <strong role="status">${escapeHtml(status)}</strong>
         ${setup?.matchups ? '<button class="btn btn-primary btn-sm" data-builder-save>Save Setup</button>' : ''}
       </div>
-      ${setup ? `<p>${escapeHtml(formatStats(setup.totals))}</p><p class="muted">Set bonuses: ${escapeHtml(setup.sets.map((s) => s.name).join(', ') || 'none')}</p>` : ''}
       ${setup?.matchups ? renderMatchups(setup) : ''}
       ${renderMoveEditor({ moves: builderMoves }, 0)}
       <div class="table-wrapper"><table class="data-table">
-        <thead><tr><th>Slot</th><th>Lvl</th><th>Item</th><th>Hell Forge</th>${STATS.map((s) => `<th>${STAT_LABELS[s]}</th>`).join('')}<th></th></tr></thead>
+        <thead><tr><th>Slot</th><th aria-label="Icon"></th><th>Lvl</th><th>Item</th><th>Hell Forge</th>${STATS.map((s) => `<th class="stat-${s}">${STAT_LABELS[s]}</th>`).join('')}<th></th></tr></thead>
         <tbody>${dataset.slots.map((slot) => {
-          const { item: base, forge } = equipped.get(slot) ?? {};
-          const item = base ? plusOneStats(base, forge) : null;
-          return `<tr><td><span class="slot-pill">${slot}</span></td><td>${item?.level ?? ''}</td><td>${item ? nameHtml(item) : '<span class="muted">Empty</span>'}</td>
+          const item = worn.get(slot);
+          const forge = equipped.get(slot)?.forge;
+          return `<tr><td><span class="slot-pill">${slot}</span></td>
+            <td><span class="item-icon">${itemsById.has(item?.id) ? `<img src="https://cdn2.fallensword.com/items/${itemsById.get(item.id).id}.gif" alt="" referrerpolicy="no-referrer" />` : ''}</span></td>
+            <td>${item?.level ?? ''}</td><td>${item ? nameHtml(item) : '<span class="muted">Empty</span>'}</td>
             <td>${!item ? '' : !itemsById.has(item.id) ? '<span class="muted">Included</span>' : `<select data-builder-forge="${slot}" aria-label="Hell Forge of ${slot}">${Array.from({ length: MAX_FORGE + 1 }, (_, level) => `<option ${level === forge ? 'selected' : ''}>${level}</option>`).join('')}</select>`}</td>
             ${STATS.map((s) => `<td>${item ? formatNumber(item[s]) : ''}</td>`).join('')}
             <td><button class="btn btn-secondary btn-sm" data-builder-pick="${slot}" aria-label="Choose ${slot}">Choose…</button>
               ${item ? `<button class="btn btn-secondary btn-sm" data-builder-remove="${slot}" aria-label="Remove ${slot}">Remove</button>` : ''}</td></tr>`;
         }).join('')}</tbody>
+        ${setup ? `<tfoot>${setup.sets.length > 0 ? sumRow(`Set bonus: ${setup.sets.map(nameHtml).join(', ')}`, (s) => setup.totals[s] - ofItems(s)) : ''}${sumRow('Total', (s) => setup.totals[s])}</tfoot>` : ''}
       </table></div>`;
   }
 
@@ -1936,7 +1942,6 @@
     notice.textContent = `${formatNumber(dataset.unverified)} items, and the sets they belong to, are left out because GoGon has not read their Defense and Damage from the Guide yet.`;
     notice.classList.remove('hidden');
   }
-  document.querySelector('#setPickerFilters [name=slot]').insertAdjacentHTML('beforeend', dataset.slots.map((slot) => `<option>${slot}</option>`).join(''));
   document.getElementById('savedFilterSlot').innerHTML = filterBar('saved');
   document.getElementById('myItemsFilterSlot').innerHTML = filterBar('myItems', { slot: true });
   loadFromStorage(RANGES_KEY, []).forEach((value, i) => { document.getElementById(RANGE_INPUTS[i]).value = value; });
