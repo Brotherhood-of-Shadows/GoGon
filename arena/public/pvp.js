@@ -45,17 +45,22 @@
   /** gear: raise the stats shown on a profile. fight: act in the fight. optional: have a downside or a condition, so presets leave them off. */
   const BUFFS = { gear: ['Epic Forge', 'Epic Craft', 'Attune', 'All For One', 'Defensive Aura', 'Layered Armor', ...names(PIECE), ...names(GEAR), ...names(BASE)], fight: FIGHT, optional: [...names(MOVES), ...RISKY] };
 
+  const MAX_ENHANCEMENT = 150; // the most that counts, from all gear together (owner)
   const MAX_LEVEL = { Deflect: 175, Stumble: 175, Fumble: 175 };
   // docs/ComposingGuide/composing-skills.html
   const COMPOSED = { 'Keen Edge': 350, 'Coordinated Defense': 350, 'Coordinated Attack': 350, 'Shield Wall': 355, Sanctuary: 400, 'Anti Deflect': 350, 'Smashing Hammer': 480, Terrorize: 350, Flinch: 400,
     Constitution: 350, 'Armor Boost': 350, Ageless: 350, Anchored: 250, Healer: 350 };
   const PRESETS = { none: 'No buffs', regular: 'Regular buffs (175)', high: '209 buffs', composed: 'Composed potions, the rest 175', composedHigh: 'Composed potions, the rest 209', potions: 'Biggest potions in the game' };
-  /** A buff's level in a preset. `potions` is the highest level any potion gives: { buff: level }. Distil makes what a potion gives 15% stronger. */
+  // Nobody can cast these. The stat buffs are from the owner; the last six are missing from a player with every buff they could cast
+  const POTION_ONLY = ['Attune', 'Enchant Helmet', 'Enchant Boots', 'Enchant Ring', 'Enchant Amulet', 'Enchant Rune', 'Vitality', 'Balanced Attack', 'Balanced Defense', 'Invigorate', 'Trendy', 'Stout Hearted',
+    'Block', 'Invert', "Reaper's Lantern", 'Undying Zone', 'Enkindle', "Serpent's Pact"];
+  /** A buff's level in a preset. Buffs that only potions give are off, except in `potions`. `potions` is the highest level any potion gives: { buff: level }. Distil makes what a potion gives 15% stronger. */
   function presetLevel(preset, name, potions = {}, distil = false) {
     if (preset === 'none' || BUFFS.optional.includes(name)) return 0;
     const drunk = (level) => Math.floor((level * (distil ? 115 : 100)) / 100);
     const composed = COMPOSED[name] && drunk(COMPOSED[name]);
-    const level = { regular: 175, high: 209, composed: composed ?? 175, composedHigh: composed ?? 209, potions: Math.max(209, composed ?? 0, drunk(potions[name] ?? 0)) }[preset];
+    const cast = (casterLevel) => (POTION_ONLY.includes(name) ? 0 : casterLevel);
+    const level = { regular: cast(175), high: cast(209), composed: composed ?? cast(175), composedHigh: composed ?? cast(209), potions: Math.max(cast(209), composed ?? 0, drunk(potions[name] ?? 0)) }[preset];
     return Math.min(level, MAX_LEVEL[name] ?? Infinity);
   }
 
@@ -103,11 +108,15 @@
   /** One forged item with its owner's buffs. `item` is the same item before the Hell Forge. */
   function pieceStats(item, forged, levels) {
     const pct = PIECE.reduce((sum, [name, per, slot]) => sum + (slot === item.slot ? per * levelOf(levels, name) : 0), 0);
-    return Object.fromEntries(STATS.map((s) => [s, forged[s] <= 0 ? forged[s]
-      : forged[s] + share(forged[s] - item[s], 0.5 * levelOf(levels, 'Epic Forge')) + share(item.craft?.[s] ?? 0, 0.5 * levelOf(levels, 'Epic Craft')) + share(forged[s], pct)]));
+    return Object.fromEntries(STATS.map((s) => {
+      if (forged[s] <= 0) return [s, forged[s]];
+      // The Enchant and Cursed buffs also raise what Epic Craft adds (exact on a real profile), but not Epic Forge (fits best, not proven)
+      const crafted = forged[s] + share(item.craft?.[s] ?? 0, 0.5 * levelOf(levels, 'Epic Craft'));
+      return [s, crafted + share(crafted, pct) + share(forged[s] - item[s], 0.5 * levelOf(levels, 'Epic Forge'))];
+    }));
   }
 
-  /** The stats a profile shows. gear: { totals, bonus, eliteBonus, sets, allSet, complete, close, epic, common }, where totals hold bonus (all set bonuses) and that holds eliteBonus (of Super Elite sets); naked: the player's stats without gear or buffs; guild: from guildBonus(). The order and the rounding are exact on eight real profiles (Rage, Keen Edge, Coordinated Attack, Epic Forge, or no buffs); other buffs are assumed to work like those. */
+  /** The stats a profile shows. gear: { totals, bare, bonus, eliteBonus, sets, allSet, complete, close, epic, common }, where totals hold bonus (all set bonuses) and that holds eliteBonus (of Super Elite sets), and bare is the items alone, without Enchant or Cursed buffs; naked: the player's stats without gear or buffs; guild: from guildBonus(). The order and the rounding are exact on a dozen real profiles with a few buffs, and within 1% with 60; other buffs are assumed to work like those. */
   function profileStats(gear, naked, levels, guild = guildBonus({})) {
     const of = (name) => levelOf(levels, name);
     // What a buff adds goes through the guild's relics and structures on its own, apart from the stats it is taken from
@@ -122,9 +131,9 @@
         out[s] += when === 'sets' || when === 'complete' ? shareDown(out[s], pct) : share(out[s], pct);
       }
     }
-    // After the other buffs, or a real profile would show far more Armor. shortcut: where exactly is not proven, compare a profile with only these two
-    out.def += share(Math.max(0, gear.totals.att - gear.bonus.att), 0.05 * of('Defensive Aura'));
-    out.arm += share(Math.max(0, gear.totals.dam - gear.bonus.dam), 0.05 * of('Layered Armor'));
+    // From the items without set bonuses, Enchant or Cursed buffs. Only the guild raises it (seen for Layered Armor)
+    out.def += inGuild(share(Math.max(0, gear.bare.att), 0.05 * of('Defensive Aura')), 'def');
+    out.arm += inGuild(share(Math.max(0, gear.bare.dam), 0.05 * of('Layered Armor')), 'arm');
     for (const s of STATS) out[s] += share(out[s], guild.achievements[s]);
     return out;
   }
@@ -497,5 +506,5 @@
     return [...found.values()].sort((a, b) => a.off - b.off).slice(0, count);
   }
 
-  root.PvpEngine = { RATES, matchGear, matchSingles, BUFFS, ATTACK_ONLY, DEFEND_ONLY, ENHANCEMENTS, PRESETS, presetLevel, STRUCTURES, ACHIEVEMENTS, guildBonus, ownStats, spendPoints, pieceStats, profileStats, createFighter, deflected, odds, best, hardestToBeat };
+  root.PvpEngine = { RATES, matchGear, matchSingles, BUFFS, ATTACK_ONLY, DEFEND_ONLY, ENHANCEMENTS, MAX_ENHANCEMENT, PRESETS, POTION_ONLY, presetLevel, STRUCTURES, ACHIEVEMENTS, guildBonus, ownStats, spendPoints, pieceStats, profileStats, createFighter, deflected, odds, best, hardestToBeat };
 })(typeof window === 'undefined' ? globalThis : window);

@@ -44,14 +44,16 @@ function buildForm() {
     form.elements[`${side}_forge`].innerHTML = Array.from({ length: MAX_FORGE + 1 }, (_, level) => `<option ${level === MAX_FORGE ? 'selected' : ''}>${level}</option>`).join('');
     document.getElementById(`pvpBuffs_${side}`).innerHTML = `<input type="search" data-buff-filter placeholder="Find a buff by name" aria-label="Find a buff by name" />
       <p class="muted" role="status"></p>${groupsOf.map((group) => `<section><h4>${groups[group]}</h4>
-      <div class="buff-grid">${groupBuffs(side, group).map((name) => `<label class="buff" title="${escapeHtml(name)}">${icon(name)}<span>${escapeHtml(name)}</span>${input(`${side}:${name}`)}</label>`).join('')}</div></section>`).join('')}`;
+      <div class="buff-grid">${groupBuffs(side, group).map((name) => `<label class="buff" title="${escapeHtml(name)}">${icon(name)}<span>${escapeHtml(name)}${PVP.POTION_ONLY.includes(name) ? ' <small>potion only</small>' : ''}</span>${input(`${side}:${name}`)}</label>`).join('')}</div></section>`).join('')}`;
   }
-  document.getElementById('pvpEnh').innerHTML = PVP.ENHANCEMENTS.map((name, i) => `<label class="field"><span>${name}<br /><small>${i === 6 ? '+10% attack and damage' : `works ${Math.round(PVP.RATES[i] * 100)}%`} at 100</small></span>${input(`e_${i}`, 100)}</label>`).join('');
+  document.getElementById('pvpEnh').innerHTML = PVP.ENHANCEMENTS.map((name, i) => `<label class="field"><span>${name}<br /><small>${i === 6 ? '+10% attack and damage' : `works ${Math.round(PVP.RATES[i] * 100)}%`} at 100</small></span>${input(`e_${i}`, 100).replace(' />', ' max="150" />')}</label>`).join('');
 
   const stored = settings.load(PVP_KEY);
   for (const field of form.elements) if (field.type === 'checkbox' && Object.keys(stored).length > 0) field.checked = stored[field.name] === 'on';
-  for (const side of ['o', 'm']) { form.elements[`${side}_preset`].value = stored[`${side}_preset`] ?? (side === 'o' ? 'none' : 'regular'); fillPreset(side); }
+  form.elements.o_preset.value = 'none';
+  form.elements.m_preset.value = 'regular';
   for (const [name, value] of Object.entries(stored)) if (form.elements[name] && form.elements[name].type !== 'checkbox') form.elements[name].value = value;
+  for (const side of ['o', 'm']) fillPreset(side); // last, so a saved preset follows changes to it
 }
 
 function fillPreset(side) {
@@ -78,7 +80,7 @@ function wearer(side, rules) {
   const mine = statsOf('m');
   const typed = sum(mine) > 0 ? mine : undefined;
   // Nobody can see where an opponent put their points: like yours, until their stats tell more
-  return { levels: levelsOf(side), naked: side === 'm' && typed ? mine : PVP.ownStats(rules.maxLevel, typed, numberOf('m_level', 10000)), guild: PVP.guildBonus(byStat((s) => numberOf(`${side}_g_${s}`, 10)), Object.fromEntries(PVP.STRUCTURES.map(([name]) => [name, numberOf(`${side}_b_${name}`, 1000)])), byStat((s) => form.elements[`${side}_a_${s}`].checked)), rules };
+  return { levels: levelsOf(side), naked: side === 'm' && typed ? mine : PVP.ownStats(rules.maxLevel, typed, numberOf('m_level', 10000)), guild: PVP.guildBonus(byStat((s) => numberOf(`${side}_g_${s}`, 10)), Object.fromEntries(PVP.STRUCTURES.map(([name]) => [name, numberOf(`${side}_b_${name}`, 1000)])), byStat((s) => form.elements[`${side}_a_${s}`].checked)), rules, bare: new Map() };
 }
 
 /** Every worthwhile build of a wearer as a PvP fighter. */
@@ -89,15 +91,20 @@ async function candidatesOf(who, job) {
   return builds.map((build) => fighterOf(build, who));
 }
 
-function fighterOf(build, { levels, naked, guild, rules }) {
+function fighterOf(build, { levels, naked, guild, rules, bare, forgeOf = () => rules.hellForgeLevel }) {
   const sets = build.refs.filter((ref) => ref.set).map((ref) => ref.set);
   const items = [...sets.flatMap((s) => s.pieces), ...build.refs.filter((ref) => ref.item).map(({ item }) => itemsById.get(item.id) ?? item)];
   const itemLevels = items.map((it) => it.level);
+  // An item with Epic Forge and Epic Craft only, for Defensive Aura and Layered Armor
+  const bareOf = (it) => {
+    if (!bare.has(it)) bare.set(it, Number.isInteger(it.id) ? PVP.pieceStats(it, forgeItem(it, forgeOf(it.slot)), { 'Epic Forge': levels['Epic Forge'], 'Epic Craft': levels['Epic Craft'] }) : it);
+    return bare.get(it);
+  };
   const bonusOf = (list) => byStat((s) => list.reduce((total, set) => total + set.bonus[s], 0));
   const count = (rarity) => items.filter((it) => it.rarity === rarity).length;
-  const profile = PVP.profileStats({ totals: build.totals, bonus: bonusOf(sets), eliteBonus: bonusOf(sets.filter((s) => s.rarity === 'Super Elite')), sets: sets.length,
+  const profile = PVP.profileStats({ totals: build.totals, bare: byStat((s) => items.reduce((total, it) => total + bareOf(it)[s], 0)), bonus: bonusOf(sets), eliteBonus: bonusOf(sets.filter((s) => s.rarity === 'Super Elite')), sets: sets.length,
     allSet: items.every((it) => setPieces.has(it)), complete: build.refs.every((ref) => ref.set), epic: count('Epic'), common: count('Common'), close: Math.max(...itemLevels) - Math.min(...itemLevels) <= 25 }, naked, levels, guild);
-  const enh = PVP.ENHANCEMENTS.map((_, i) => [...items, ...sets].reduce((total, it) => total + (it.enh?.[i] ?? 0), 0));
+  const enh = PVP.ENHANCEMENTS.map((_, i) => Math.min(PVP.MAX_ENHANCEMENT, [...items, ...sets].reduce((total, it) => total + (it.enh?.[i] ?? 0), 0)));
   return { build, profile, enh, fighter: PVP.createFighter(profile, enh, levels), total: sum(profile), rules };
 }
 
@@ -112,8 +119,9 @@ function withBuffs(refs, levels, forgeOf) {
 function builderFighter(me) {
   const setup = builtSetup(me.rules);
   if (!setup) return null;
+  const forgeOf = (slot) => equipped.get(slot).forge;
   const refs = [...setup.sets.map((set) => ({ set })), ...Object.values(setup.customItemsBySlot).map((item) => ({ item }))];
-  return { ...fighterOf(withBuffs(refs, me.levels, (slot) => equipped.get(slot).forge), me), setup };
+  return { ...fighterOf(withBuffs(refs, me.levels, forgeOf), { ...me, forgeOf, bare: new Map() }), setup };
 }
 
 /** A candidate's setup, ready to show, what its stats are without the red numbers, and those: { ...candidate, setup, plain, red }. */
@@ -284,7 +292,7 @@ async function run(hardest) {
       if (cloaked && gear.length === 0) throw new Error('nothing they could wear explains these red numbers');
       const stats = cloaked ? byStat((s) => gear[0].plain[s] + red[s]) : profile;
       const trusted = form.elements.o_found.checked && gear[0]?.off <= GOOD_MATCH;
-      target = PVP.createFighter(stats, trusted ? gear[0].enh : PVP.ENHANCEMENTS.map((_, i) => numberOf(`e_${i}`, 1000)), levelsOf('o'));
+      target = PVP.createFighter(stats, trusted ? gear[0].enh : PVP.ENHANCEMENTS.map((_, i) => numberOf(`e_${i}`, PVP.MAX_ENHANCEMENT)), levelsOf('o'));
     }
     job.progress('Finding the best sets against it');
     const best = await PVP.best(attackers, ({ fighter }, trials) => { const { win, none } = PVP.odds(fighter, target, trials); return win + none / 1000; }, job);

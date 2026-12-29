@@ -11,6 +11,7 @@ const pick = ({ att, def, arm, dam, hp }) => [att, def, arm, dam, hp];
 test('presets: composed and potion levels, capped buffs, and trades left off', () => {
   assert.deepEqual(['regular', 'high', 'composed', 'potions'].map((p) => presetLevel(p, 'Flinch', { Flinch: 500 })), [175, 209, 400, 500]);
   assert.deepEqual([presetLevel('composed', 'Dark Curse'), presetLevel('high', 'Deflect'), presetLevel('potions', 'Entrench')], [175, 175, 0]);
+  assert.deepEqual(['regular', 'high', 'composedHigh', 'potions'].map((p) => presetLevel(p, 'Vitality', { Vitality: 300 })), [0, 0, 0, 300], 'only potions give it');
 });
 
 test('Distil makes only potions stronger, and composed potions can go with 209 for the rest', () => {
@@ -23,7 +24,7 @@ test('Distil makes only potions stronger, and composed potions can go with 209 f
 
 test('guild relics add their share of each stat without buffs', () => {
   const none = stats(0, 0, 0, 0, 0);
-  const gear = { totals: stats(900, 1000, 0, 0, 0), bonus: none, eliteBonus: none, epic: 0, common: 0, complete: false, sets: 0, allSet: false, close: false };
+  const gear = { totals: stats(900, 1000, 0, 0, 0), bare: stats(500, 1000, 0, 0, 0), bonus: none, eliteBonus: none, epic: 0, common: 0, complete: false, sets: 0, allSet: false, close: false };
   assert.deepEqual(profileStats(gear, stats(100, 0, 0, 0, 10), { Rage: 100 }, globalThis.PvpEngine.guildBonus({ att: 10, hp: 10 })), stats(1122, 1000, 0, 0, 11));
 });
 
@@ -57,7 +58,7 @@ test('buffs add up: item, sets worn, then the fight', () => {
   assert.deepEqual(pieceStats(item, stats(1100, -5, 0, 0, 0), { 'Epic Forge': 200, 'Enchant Weapon': 100, 'Iron Fist': 100 }), stats(1310, -5, 0, 0, 0));
   assert.deepEqual(pieceStats({ ...item, craft: stats(120, 0, 0, 0, 0) }, stats(1100, -5, 0, 0, 0), { 'Epic Craft': 175 }), stats(1205, -5, 0, 0, 0));
   const none = stats(0, 0, 0, 0, 0);
-  const gear = { totals: stats(900, 1000, 0, 0, 0), bonus: none, eliteBonus: none, epic: 0, common: 0, complete: true, sets: 2, allSet: true, close: false };
+  const gear = { totals: stats(900, 1000, 0, 0, 0), bare: stats(500, 1000, 0, 0, 0), bonus: none, eliteBonus: none, epic: 0, common: 0, complete: true, sets: 2, allSet: true, close: false };
   assert.deepEqual(profileStats(gear, stats(100, 0, 0, 0, 10), { 'Keen Edge': 100, 'Coordinated Attack': 200, 'Balanced Attack': 200 }), stats(1320, 1000, 0, 0, 10));
   const elite = { ...gear, sets: 0, allSet: false, complete: false, epic: 3, bonus: stats(400, 0, 0, 0, 0), eliteBonus: stats(200, 0, 0, 0, 0) };
   assert.deepEqual(profileStats(elite, stats(100, 0, 0, 0, 10), { Attune: 200, 'All For One': 100, 'Defensive Aura': 200, Rage: 100 }), stats(1080, 1050, 0, 0, 10));
@@ -128,7 +129,7 @@ test('guild structures add points or 0.1% per level, on top of the relics', () =
   const none = stats(0, 0, 0, 0, 0);
   const bonus = globalThis.PvpEngine.guildBonus({ att: 10 }, { 'Battle Totem': 20, 'Sharpening Stone': 25, Armory: 3, Weaponsmith: 4, 'Health Shrine': 19 });
   assert.deepEqual(bonus, { flat: stats(40, 6, 6, 12, 95), relics: stats(10, 0, 0, 0, 0), structures: stats(2.5, 0, 0, 0, 0), achievements: none });
-  const gear = { totals: stats(900, 0, 0, 0, 0), bonus: none, eliteBonus: none, epic: 0, common: 0, complete: false, sets: 0, allSet: false, close: false };
+  const gear = { totals: stats(900, 0, 0, 0, 0), bare: none, bonus: none, eliteBonus: none, epic: 0, common: 0, complete: false, sets: 0, allSet: false, close: false };
   assert.deepEqual(profileStats(gear, stats(100, 1, 1, 1, 10), {}, bonus), stats(1173, 7, 7, 13, 105));
   // Two real players of one guild in nine epics, without buffs that raise stats there
   const guild = globalThis.PvpEngine.guildBonus(stats(10, 10, 10, 10, 10), { 'Battle Totem': 40, Armory: 40, Weaponsmith: 30, 'Health Shrine': 40, 'Sharpening Stone': 20, 'Guard Tower': 20, Artificer: 20, 'War Shrine': 20, 'Healing Tent': 10 }, stats(true, true, false, true, true));
@@ -156,7 +157,7 @@ test('buffs and guild add up as on a real profile in four sets', () => {
   const none = stats(0, 0, 0, 0, 0);
   const own = stats(7300, 345, 1500, 1, 1105);
   const guild = globalThis.PvpEngine.guildBonus(stats(10, 10, 10, 10, 10), { 'Battle Totem': 40, Armory: 40, Weaponsmith: 30, 'Health Shrine': 40, 'Sharpening Stone': 20, 'Guard Tower': 20, Artificer: 20, 'War Shrine': 20, 'Healing Tent': 10 }, stats(true, true, false, true, true));
-  const gear = { totals: stats(12548, 92641, 0, 70653, 0), bonus: none, eliteBonus: none, sets: 4, allSet: true, complete: true, close: false, epic: 0, common: 0 };
+  const gear = { totals: stats(12548, 92641, 0, 70653, 0), bare: stats(8643, 63431, 0, 49094, 0), bonus: none, eliteBonus: none, sets: 4, allSet: true, complete: true, close: false, epic: 0, common: 0 };
   const profile = (levels, totals = gear.totals) => pick(profileStats({ ...gear, totals }, own, levels, guild));
   assert.deepEqual(profile({}), [22808, 106510, 1773, 80964, 1481]);
   assert.deepEqual(profile({ 'Keen Edge': 175 }), [38773, 106510, 1773, 80964, 1481]);
@@ -165,8 +166,14 @@ test('buffs and guild add up as on a real profile in four sets', () => {
   assert.deepEqual(profile({ Rage: 175 }), [25733, 106510, 1773, 80964, 1481]);
   // Epic Forge 175: its points count as gear. Each item has Damage and one other stat, so the forge's even split makes them add up
   assert.deepEqual(profile({}, stats(12548 + 563, 92641 + 3630, 0, 70653 + 563 + 3630, 0)), [23452, 110664, 1773, 85762, 1481]);
-  // The same gear with some 60 buffs; Health is exact, and Armor when the items have about 62730 Damage without set bonuses
-  const high = Object.fromEntries(['Great Vigor', 'Aura of Protection', 'Fortify', 'Rock Skin', 'Armor Boost', 'Coordinated Defense', 'Perfect Fit', 'Layered Armor'].map((name) => [name, 209]));
-  const [, , arm, , hp] = profile(high, stats(12548, 92641, 0, 62730, 0));
-  assert.deepEqual([arm, hp], [11448, 2503]);
+  assert.deepEqual(profile({ 'Layered Armor': 209 }), [22808, 106510, 7531, 80964, 1481]);
+  const [, , , , hp] = profile({ 'Great Vigor': 209, 'Aura of Protection': 209, 'Perfect Fit': 209 });
+  assert.equal(hp, 2503); // with some 60 buffs
+  // Sludgey's Broom: Enchant Weapon alone, then with Epic Craft
+  const broom = { slot: 'Weapon', ...stats(3975, 0, 0, 9195, 0), craft: stats(120, 0, 0, 200, 0) };
+  const extra = (levels) => { const got = pieceStats(broom, stats(4618, 0, 0, 9838, 0), levels); return stats(12548 + got.att - 4618, 92641, 0, 70653 + got.dam - 9838, 0); };
+  assert.deepEqual(profile({}, extra({ 'Enchant Weapon': 209 })), [23913, 106510, 1773, 83318, 1481]);
+  // The shield has the same craft of 120 Attack
+  const both = extra({ 'Enchant Weapon': 209, 'Epic Craft': 209 });
+  assert.equal(profile({}, { ...both, att: both.att + 126 })[0], 24232);
 });
