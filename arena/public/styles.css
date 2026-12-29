@@ -323,33 +323,6 @@ input:focus, select:focus {
   margin-right: 8px;
 }
 
-.stats-bar {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-@media (max-width: 680px) {
-  .stats-bar { grid-template-columns: repeat(3, 1fr); }
-}
-
-.stat-box {
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 8px;
-  text-align: center;
-}
-
-.stat-box .label { font-size: 0.74rem; color: var(--muted); display: block; }
-.stat-box .val { font-size: 1rem; font-weight: 700; }
-.stat-box.att .val { color: var(--att); }
-.stat-box.def .val { color: var(--def); }
-.stat-box.arm .val { color: var(--arm); }
-.stat-box.dam .val { color: var(--dam); }
-.stat-box.hp  .val { color: var(--hp); }
-
 .table-wrapper { overflow-x: auto; }
 
 .data-table {
@@ -806,9 +779,18 @@ label.step-name { cursor: pointer; }
 .pvp-win { font-size: 1.5rem; }
 .pvp-worn { display: grid; gap: 10px; }
 .pvp-worn ul { margin: 0; padding-left: 18px; font-size: 0.9rem; }
-/* Gear left, items right, totals below */
+/* Gear and totals left, items right */
 .worn-layout { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: start; margin: 12px 0; }
 @media (max-width: 960px) { .worn-layout { grid-template-columns: minmax(0, 1fr); } }
+.worn-totals { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; max-width: 274px; margin: 10px auto 0; font-size: 0.9rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.worn-totals div { display: flex; justify-content: space-between; }
+.worn-totals dt { color: var(--muted); }
+.worn-totals dd { margin: 0; }
+.worn-totals .att dd { color: var(--att); }
+.worn-totals .def dd { color: var(--def); }
+.worn-totals .arm dd { color: var(--arm); }
+.worn-totals .dam dd { color: var(--dam); }
+.worn-totals .hp dd { color: var(--hp); }
 .gear { display: grid; grid-template-columns: repeat(3, 78px); justify-content: center; gap: 8px; padding: 12px; background: #000; border-radius: 8px; }
 .gear-slot { position: relative; display: grid; place-items: center; height: 86px; border: 1px solid currentColor; border-radius: 4px; background: #14161a; font-size: 0.72rem; text-align: center; overflow: hidden; }
 .gear-slot img { max-width: 70px; max-height: 66px; }

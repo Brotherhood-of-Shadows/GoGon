@@ -374,10 +374,14 @@ export function gearHtml(worn, forgeOn) {
 
 export const setupGearHtml = (setup) => gearHtml(wornItems(setup), (slot) => forgeOf(setup, slot));
 
-/** The gear on the left, the list of items on the right, and the totals below both. */
+const TOTAL_NAMES = { att: 'Attack', def: 'Defense', arm: 'Armor', dam: 'Damage', hp: 'HP', total: 'Total' };
+
+/** The gear with the totals under it on the left, the list of items on the right. */
 export const wornLayout = (gear, table, totals) => `
-  <div class="worn-layout">${gear}<div class="table-wrapper"><table class="data-table">${table}</table></div></div>
-  <div class="stats-bar">${[...STATS, 'total'].map((s) => `<div class="stat-box ${s}"><span class="label">${STAT_LABELS[s] ?? 'Total'}</span><span class="val">${formatNumber(totals?.[s] ?? 0)}</span></div>`).join('')}</div>`;
+  <div class="worn-layout">
+    <div>${gear}<dl class="worn-totals">${Object.entries(TOTAL_NAMES).map(([s, name]) => `<div class="${s}"><dt>${name}:</dt> <dd>${formatNumber(totals?.[s] ?? 0)}</dd></div>`).join('')}</dl></div>
+    <div class="table-wrapper"><table class="data-table">${table}</table></div>
+  </div>`;
 
 /** A setup as worn, to look at; Build My Own has its own list with controls. */
 export function setupView(setup) {
