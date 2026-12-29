@@ -138,17 +138,21 @@ test('guild structures add points or 0.1% per level, on top of the relics', () =
   assert.deepEqual(profileStats({ ...gear, totals: stats(39107, 81474, 12530, 74897, 2830) }, none, {}, guild), stats(44849, 93336, 14149, 85819, 3435));
 });
 
-test('matchSingles finds nine single items, and a set with single items', async () => {
+test('matchSingles finds nine single items, and a set with single items', async (t) => {
   const { matchSingles } = globalThis.PvpEngine;
   let seed = 9;
   const random = (n) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return Math.floor((seed / 2 ** 32) * n); };
+  // Its time limit counts search rounds here and its luck is fixed, so a slow computer finds the same gear
+  let rounds = 0;
+  t.mock.method(Date, 'now', () => rounds);
+  t.mock.method(Math, 'random', () => random(2 ** 32) / 2 ** 32);
   const pieces = [];
   const add = (mask, size) => pieces.push({ mask, totals: stats(...Array.from({ length: 5 }, () => random(size))), ref: pieces.length });
   for (let slot = 0; slot < 9; slot++) for (let i = 0; i < 5; i++) add(1 << slot, 3000);
   add(0b111, 9000);
   for (const worn of [[0, 5, 10, 15, 20, 25, 30, 35, 40], [45, 16, 21, 26, 31, 36, 41]]) {
     const total = (refs) => stats(...['att', 'def', 'arm', 'dam', 'hp'].map((s) => refs.reduce((sum, id) => sum + pieces[id].totals[s], 0)));
-    const [best] = await matchSingles(pieces, total(worn), { breathe() {} }, 5, 400);
+    const [best] = await matchSingles(pieces, total(worn), { breathe() { rounds++; } }, 5, 10_000);
     assert.equal(best.off, 0);
     assert.deepEqual(total(best.refs), total(worn));
   }
