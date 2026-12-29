@@ -21,7 +21,8 @@
   const RESULTS_KEY = `fallensword_arena_results_v1_${ARENA}`; // raise the version when engine.js calculates differently
   const MATCHUP_TRIALS = 300;
   const MAX_FORGE = 5;
-  const { between, el, rarityClass, table } = window.Site;
+  const { between, el, rarityClass, settings, table } = window.Site;
+  const PVP = window.PvpEngine;
   const STAT_LABELS = { att: 'Att', def: 'Def', arm: 'Arm', dam: 'Dam', hp: 'HP' };
   const CANCELLED = new Error('A newer calculation replaced this one');
 
@@ -51,6 +52,7 @@
   let latestRun = 0;
   let storedResults = loadFromStorage(RESULTS_KEY, []); // [key, value], last used first: a refresh or known rules calculate nothing
   const equipped = new Map(); // Build My Own: slot -> { item, forge }
+  let compareId = ''; // Build My Own: id of the saved setup it is compared with
   let builderMoves = WITH_MOVES ? new Array(10).fill(MOVE.BASIC) : null;
   const buildsCache = new Map(); // gear rules -> builds
   let latestGeneratedLobbies = [];
@@ -423,7 +425,10 @@
     };
   }
 
-  async function loadBuilds(rules, filters, job) {
+  /** `buffs` ({ buff: level }) is for PvP: they raise single items before the best are chosen. */
+  async function loadBuilds(rules, filters, job, buffs = null) {
+    const worn = (item, forged) => (buffs ? { ...forged, ...PVP.pieceStats(item, forged, buffs) } : forged);
+    const setTotals = (s) => s.pieces.reduce((sum, piece) => { const got = worn(piece, forgeItem(piece, rules.hellForgeLevel)); for (const stat of STATS) sum[stat] += got[stat]; return sum; }, { ...s.bonus });
     const skipped = new Set((filters?.excludeNames || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
     const sets = dataset.sets.filter((s) => s.level <= rules.maxLevel
       && (!filters || (s.level >= filters.minLevel && filters.allowedRarities.has(s.rarity) && !skipped.has(s.name.toLowerCase()))));
@@ -434,14 +439,14 @@
     const singles = plusOne !== 'auto' ? [] : dataset.items.filter((it) => it.level <= rules.maxLevel
       && (!filters || (filters.allowedRarities.has(it.rarity) && !skipped.has(it.name.toLowerCase()) && !skippedPieces.has(it))));
     const fullOnly = Boolean(filters?.requireFullNineSlots);
-    const key = JSON.stringify([sets.map((s) => s.id), items, singles.map((it) => it.id), fullOnly, rules.hellForgeLevel]);
+    const key = JSON.stringify([sets.map((s) => s.id), items, singles.map((it) => it.id), fullOnly, rules.hellForgeLevel, buffs]);
     if (!buildsCache.has(key)) {
       const pieces = [
-        ...sets.map((s) => ({ mask: s.mask, totals: calculateEffectiveSetStats(s, rules.hellForgeLevel), ref: { set: s } })),
+        ...sets.map((s) => ({ mask: s.mask, totals: setTotals(s), ref: { set: s } })),
         ...items.map((item) => ({ mask: 1 << dataset.slots.indexOf(item.slot), totals: item, ref: { item } })),
       ];
       const builds = await enumerateBuilds(pieces, fullOnly, job, singles.map((it) => {
-        const item = plusOneStats({ id: `catalog_${it.id}` }, rules.hellForgeLevel);
+        const item = worn(it, plusOneStats({ id: `catalog_${it.id}` }, rules.hellForgeLevel));
         return { mask: 1 << dataset.slots.indexOf(it.slot), totals: item, ref: { item } };
       }));
       if (buildsCache.size >= 6) buildsCache.delete(buildsCache.keys().next().value);
@@ -508,8 +513,8 @@
     result.matchups = computeMatchups(result, currentMeta.opponents, getArena());
   }
 
-  function computeMatchups(build, opponents, arena) {
-    return opponents.map(({ setup, share, name }) => ({ setup, share, name, winPct: computeWinRate(build, setup, MATCHUP_TRIALS, arena) * 100 }));
+  function computeMatchups(build, opponents, arena, trials = MATCHUP_TRIALS) {
+    return opponents.map(({ setup, share, name }) => ({ setup, share, name, winPct: computeWinRate(build, setup, trials, arena) * 100 }));
   }
 
   function averageWinPct(result) {
@@ -961,6 +966,33 @@
     const form = document.getElementById('setPickerFilters');
     const total = (s) => STATS.reduce((sum, stat) => sum + s.stats[stat], 0);
     const sets = dataset.sets.filter((s) => !s.slots.some((slot) => equipped.has(slot))).map((s) => ({ ...s, stats: calculateEffectiveSetStats(s, MAX_FORGE) }));
+    const current = builtSetup(readRulesFromForm())?.totals ?? { att: 0, def: 0, arm: 0, dam: 0, hp: 0 };
+    const withSet = (s) => Object.fromEntries(STATS.map((stat) => [stat, current[stat] + s.stats[stat]]));
+    const mine = document.getElementById('setPickerMine');
+    mine.checked = equipped.size > 0;
+    mine.closest('label').hidden = equipped.size === 0;
+    const rules = readRulesFromForm();
+    const opponents = opponentsFor(rules);
+    const winPcts = new Map();
+    let run = 0;
+    /** Fills in the win chances of the listed sets, a little at a time so the page stays usable. */
+    async function work(rows) {
+      const mineRun = ++run;
+      const status = document.getElementById('setPickerWins');
+      if (!opponents) { status.textContent = rules.maxLevel === null ? 'Enter your max equip level in the Setup Optimizer tab to see win chances.' : 'The strongest opponents are still being calculated. Open this list again for win chances.'; return; }
+      const todo = rows.filter((s) => s.level <= rules.maxLevel && !winPcts.has(s.id));
+      let paused = Date.now();
+      for (const [i, s] of todo.entries()) {
+        winPcts.set(s.id, averageWinPct({ matchups: computeMatchups({ totals: withSet(s), moves: builderMoves }, opponents, getArena(), 60) }));
+        if (Date.now() - paused < 40) continue;
+        status.textContent = `Working out win chances: ${Math.round(((i + 1) / todo.length) * 100)}%`;
+        await new Promise((resolve) => { setTimeout(resolve, 0); });
+        if (mineRun !== run || !document.getElementById('setPicker').open) return;
+        paused = Date.now();
+      }
+      status.textContent = 'Win chance is with the set added to your build. Empty slots count as nothing, so it stays low until the build is full.';
+      if (todo.length > 0) render();
+    }
     const add = (set) => {
       for (const piece of set.pieces) equip(piece.slot, plusOneStats({ id: `catalog_${piece.id}` }, 0));
       document.getElementById('setPicker').close();
@@ -970,7 +1002,8 @@
       { key: 'level', label: 'Level', value: (s) => s.level },
       { key: 'name', label: 'Set', text: true, value: (s) => s.name, cell: (s) => el('strong', { className: rarityClass(s.rarity) }, s.name) },
       { key: 'slots', label: 'Pieces', value: (s) => s.items, cell: (s) => s.slots.join(', ') },
-      ...STATS.map((stat) => ({ key: stat, label: STAT_LABELS[stat], value: (s) => s.stats[stat] })),
+      { key: 'win', label: 'Win chance', value: (s) => winPcts.get(s.id) ?? null, cell: (s) => (winPcts.has(s.id) ? `${winPcts.get(s.id).toFixed(0)}%` : '–') },
+      ...STATS.map((stat) => ({ key: stat, label: STAT_LABELS[stat], value: (s) => (mine.checked ? withSet(s) : s.stats)[stat] })),
       { key: 'total', label: 'Total', value: total },
       { key: 'each', label: 'Total per piece', value: (s) => Math.round(total(s) / s.items) },
       { key: 'add', label: '', value: () => null, cell: (s) => el('button', { type: 'button', className: 'btn btn-primary btn-sm', 'aria-label': `Add ${s.name}`, onclick: () => add(s) }, 'Add') },
@@ -981,12 +1014,13 @@
       const rows = sets.filter((s) => s.name.toLowerCase().includes(name.trim().toLowerCase()) && between(s.level, min, max) && (!slot || s.slots.includes(slot)));
       document.getElementById('setPickerCount').textContent = `${formatNumber(rows.length)} sets${equipped.size > 0 ? ' that fit your free slots. Remove an item to free its slot' : ''}.`;
       table(document.getElementById('setPickerTable'), { columns, rows, state, onSort: render });
+      return rows;
     };
     form.elements.slot.replaceChildren(el('option', { value: '' }, 'Any slot'), ...dataset.slots.filter((slot) => !equipped.has(slot)).map((slot) => el('option', {}, slot)));
     form.elements.max.value = readRulesFromForm().maxLevel ?? '';
-    form.oninput = render;
-    render();
+    form.oninput = () => work(render());
     document.getElementById('setPicker').showModal();
+    work(render());
   }
 
   /** The equipped items as a setup, with its win chances once the opponents for these rules are known; null when empty. */
@@ -997,9 +1031,29 @@
     const setup = normalizeSetup({ name: 'My build', sets, moves: builderMoves, rulesSnapshot: { maxLevel, hellForgeLevel },
       forgeBySlot: Object.fromEntries([...equipped].filter(([, { item }]) => itemsById.has(item.id)).map(([slot, { forge }]) => [slot, forge])),
       customItemsBySlot: Object.fromEntries([...equipped].filter(([slot]) => !inSet.has(slot)).map(([slot, { item }]) => [slot, item])) });
-    const metaRules = currentMeta?.opponents[0].setup.rulesSnapshot;
-    const ready = metaRules?.maxLevel === maxLevel && metaRules.hellForgeLevel === hellForgeLevel && worn.every((it) => it.level <= maxLevel);
-    return setup && ready ? { ...setup, matchups: computeMatchups(setup, currentMeta.opponents, getArena()) } : setup;
+    const opponents = opponentsFor({ maxLevel, hellForgeLevel });
+    return setup && opponents && worn.every((it) => it.level <= maxLevel) ? { ...setup, matchups: computeMatchups(setup, opponents, getArena()) } : setup;
+  }
+
+  /** The strongest opponents, or null while they are not worked out for these rules. */
+  function opponentsFor({ maxLevel, hellForgeLevel }) {
+    const known = currentMeta?.opponents[0].setup.rulesSnapshot;
+    return known?.maxLevel === maxLevel && known.hellForgeLevel === hellForgeLevel ? currentMeta.opponents : null;
+  }
+
+  /** Puts a setup in Build My Own. Saving it there makes a new setup, so the history of the old one stays true. */
+  function openInBuilder(setup) {
+    equipped.clear();
+    const forge = (slot) => setup.forgeBySlot?.[slot] ?? setup.rulesSnapshot.hellForgeLevel;
+    const wear = (slot, item) => equipped.set(slot, { item: plusOneStats(item, 0), forge: forge(slot) });
+    for (const piece of setup.sets.flatMap((s) => s.pieces)) wear(piece.slot, { id: `catalog_${piece.id}` });
+    for (const [slot, item] of Object.entries(setup.customItemsBySlot)) wear(slot, item);
+    if (setup.moves) builderMoves = setup.moves.slice();
+    const level = document.getElementById('maxEquipLevelInput');
+    if (!level.value) { level.value = setup.rulesSnapshot.maxLevel; level.dispatchEvent(new Event('input', { bubbles: true })); }
+    renderBuilder();
+    document.querySelector('[data-tab="builderTab"]').click();
+    window.scrollTo(0, 0);
   }
 
   function renderBuilder() {
@@ -1011,8 +1065,8 @@
         : tooHigh.length > 0 ? `Above your max level ${rules.maxLevel}: ${tooHigh.map((it) => `${it.name} (${it.level})`).join(', ')}.`
           : setup.matchups ? `Wins ${averageWinPct(setup).toFixed(0)}% overall against the strongest level ${rules.maxLevel} opponents` : 'Calculating the strongest opponents…';
     const worn = new Map([...equipped].map(([slot, { item, forge }]) => [slot, plusOneStats(item, forge)]));
-    const sumRow = (label, value) => `<tr><th colspan="5" scope="row">${label}</th>${STATS.map((s) => `<td class="stat-${s}">${formatNumber(value(s))}</td>`).join('')}<td></td></tr>`;
-    const ofItems = (stat) => [...worn.values()].reduce((sum, item) => sum + item[stat], 0);
+    const sumRow = (label, value, last = '') => `<tr><th colspan="5" scope="row">${label}</th>${STATS.map((s) => `<td class="stat-${s}">${formatNumber(value(s))}</td>`).join('')}<td>${last}</td></tr>`;
+    const other = savedSetups.find((s) => s.id === compareId);
     document.getElementById('builderView').innerHTML = `
       <div class="setup-card-top">
         <strong role="status">${escapeHtml(status)}</strong>
@@ -1021,7 +1075,8 @@
       ${setup?.matchups ? renderMatchups(setup) : ''}
       ${renderMoveEditor({ moves: builderMoves }, 0)}
       <div class="table-wrapper"><table class="data-table">
-        <thead><tr><th>Slot</th><th aria-label="Icon"></th><th>Lvl</th><th>Item</th><th>Hell Forge</th>${STATS.map((s) => `<th class="stat-${s}">${STAT_LABELS[s]}</th>`).join('')}<th></th></tr></thead>
+        <thead><tr><th>Slot</th><th aria-label="Icon"></th><th>Lvl</th><th>Item</th><th>Hell Forge
+          ${worn.size > 0 ? `<select data-builder-forge-all aria-label="Hell Forge of all items"><option value="">All…</option>${Array.from({ length: MAX_FORGE + 1 }, (_, level) => `<option>${level}</option>`).join('')}</select>` : ''}</th>${STATS.map((s) => `<th class="stat-${s}">${STAT_LABELS[s]}</th>`).join('')}<th></th></tr></thead>
         <tbody>${dataset.slots.map((slot) => {
           const item = worn.get(slot);
           const forge = equipped.get(slot)?.forge;
@@ -1033,8 +1088,159 @@
             <td><button class="btn btn-secondary btn-sm" data-builder-pick="${slot}" aria-label="Choose ${slot}">Choose…</button>
               ${item ? `<button class="btn btn-secondary btn-sm" data-builder-remove="${slot}" aria-label="Remove ${slot}">Remove</button>` : ''}</td></tr>`;
         }).join('')}</tbody>
-        ${setup ? `<tfoot>${setup.sets.length > 0 ? sumRow(`Set bonus: ${setup.sets.map(nameHtml).join(', ')}`, (s) => setup.totals[s] - ofItems(s)) : ''}${sumRow('Total', (s) => setup.totals[s])}</tfoot>` : ''}
-      </table></div>`;
+        ${setup ? `<tfoot>${setup.sets.map((set) => sumRow(`Set bonus: ${nameHtml(set)}`, (s) => set.bonus[s], `<button class="btn btn-secondary btn-sm" data-builder-remove-set="${set.id}" aria-label="Remove ${escapeHtml(set.name)}">Remove set</button>`)).join('')}${sumRow('Total', (s) => setup.totals[s])}${other ? compareRows(setup, other) : ''}</tfoot>` : ''}
+      </table></div>
+      ${setup ? compareControl(setup, other) : ''}`;
+  }
+
+  function compareRows(setup, other) {
+    const row = (label, cell) => `<tr><th colspan="5" scope="row">${label}</th>${STATS.map(cell).join('')}<td></td></tr>`;
+    return row(`#${other.number} ${escapeHtml(other.name)}`, (s) => `<td>${formatNumber(other.totals[s])}</td>`)
+      + row('Your build has', (s) => {
+        const more = setup.totals[s] - other.totals[s];
+        return `<td class="${more > 0 ? 'text-ok' : more < 0 ? 'text-warn' : 'muted'}">${more > 0 ? '+' : ''}${formatNumber(more)}</td>`;
+      });
+  }
+
+  function compareControl(setup, other) {
+    const versus = other && computeWinRate(setup, other, 2000, getArena()) * 100;
+    const theirs = other && setup.matchups && averageWinPct({ matchups: computeMatchups(other, currentMeta.opponents, getArena()) });
+    return `
+      <div class="compare">
+        <label>Compare with <select data-builder-compare><option value="">a saved setup…</option>${savedSetups.map((s) => `<option value="${escapeHtml(s.id)}" ${s === other ? 'selected' : ''}>#${s.number} ${escapeHtml(s.name)}</option>`).join('')}</select></label>
+        ${other ? `<p>Your build wins <strong>${versus.toFixed(0)}%</strong> of fights against #${other.number}.${setup.matchups ? ` Against the strongest opponents, yours wins <strong>${averageWinPct(setup).toFixed(0)}%</strong> and #${other.number} wins <strong>${theirs.toFixed(0)}%</strong>.` : ''}</p>` : ''}
+      </div>`;
+  }
+
+  // --- Beat a Player: PvP outside the arena, with buffs and enhancements (pvp.js) ---
+  const PVP_KEY = 'gogon_pvp_v1';
+  const pvpForm = document.getElementById('pvpForm');
+  const pvpSides = { o: ['fight', 'optional'], m: ['gear', 'fight', 'optional'] }; // opponent: the stats you type already hold the gear buffs
+  const pvpGroup = (side, group) => PVP.BUFFS[group].filter((name) => !(side === 'o' ? PVP.ATTACK_ONLY : PVP.DEFEND_ONLY).includes(name));
+  const pvpBuffs = (side) => pvpSides[side].flatMap((group) => pvpGroup(side, group));
+  const pvpNumber = (name, max) => clampNumber(pvpForm.elements[name].value, 0, max, 0);
+  let latestPvpRun = 0;
+  let pvpResults = [];
+
+  function buildPvpForm() {
+    const number = (name, label, value = '') => `<label class="field"><span>${escapeHtml(label)}</span><input type="number" name="${escapeHtml(name)}" min="0" value="${value}" /></label>`;
+    const groups = { gear: 'Buffs on your stats', fight: 'Buffs in the fight', optional: 'Buffs with a downside or a condition (off unless you use them)' };
+    for (const side of ['o', 'm']) {
+      document.getElementById(`pvpStats_${side}`).innerHTML = STATS.map((s) => number(`${side}_${s}`, { att: 'Attack', def: 'Defense', arm: 'Armor', dam: 'Damage', hp: 'HP' }[s])).join('');
+      pvpForm.elements[`${side}_preset`].innerHTML = Object.entries(PVP.PRESETS).map(([key, label]) => `<option value="${key}">${label}</option>`).join('');
+      document.getElementById(`pvpBuffs_${side}`).innerHTML = pvpSides[side].map((group) => `<h4>${groups[group]}</h4><div class="stat-grid">${pvpGroup(side, group).map((name) => number(`${side}:${name}`, name)).join('')}</div>`).join('');
+    }
+    document.getElementById('pvpEnh').innerHTML = PVP.ENHANCEMENTS.map((name, i) => number(`e_${i}`, `${name} %`)).join('');
+    const saved = settings.load(PVP_KEY);
+    for (const side of ['o', 'm']) { pvpForm.elements[`${side}_preset`].value = saved[`${side}_preset`] ?? 'regular'; fillPreset(side); }
+    for (const [name, value] of Object.entries(saved)) if (pvpForm.elements[name]) pvpForm.elements[name].value = value;
+  }
+
+  function fillPreset(side) {
+    for (const name of pvpBuffs(side)) pvpForm.elements[`${side}:${name}`].value = PVP.presetLevel(pvpForm.elements[`${side}_preset`].value, name, dataset.potions);
+  }
+
+  const pvpLevels = (side) => Object.fromEntries(pvpBuffs(side).map((name) => [name, pvpNumber(`${side}:${name}`, 5000)]));
+  const pvpStats = (side) => Object.fromEntries(STATS.map((s) => [s, pvpNumber(`${side}_${s}`, 1e7)]));
+  const setPieces = new Set(dataset.sets.flatMap((s) => s.pieces));
+
+  /** Every worthwhile build as a PvP fighter. `levels` are the wearer's buffs, `naked` their stats without gear. */
+  async function pvpCandidates(levels, naked, rules, job) {
+    job.progress('Combining sets into builds');
+    // shortcut: builds are thinned out on the five stats alone, so one that is only good for its enhancements can be missed
+    const builds = await loadBuilds(rules, null, job, levels);
+    return builds.map((build) => pvpFighter(build, levels, naked));
+  }
+
+  function pvpFighter(build, levels, naked) {
+    const sets = build.refs.filter((ref) => ref.set).map((ref) => ref.set);
+    const items = [...sets.flatMap((s) => s.pieces), ...build.refs.filter((ref) => ref.item).map(({ item }) => itemsById.get(item.id) ?? item)];
+    const itemLevels = items.map((it) => it.level);
+    const bonusOf = (list) => Object.fromEntries(STATS.map((s) => [s, list.reduce((sum, set) => sum + set.bonus[s], 0)]));
+    const count = (rarity) => items.filter((it) => it.rarity === rarity).length;
+    const profile = PVP.profileStats({ totals: build.totals, bonus: bonusOf(sets), eliteBonus: bonusOf(sets.filter((s) => s.rarity === 'Super Elite')), sets: sets.length,
+      allSet: items.every((it) => setPieces.has(it)), complete: build.refs.every((ref) => ref.set), epic: count('Epic'), common: count('Common'), close: Math.max(...itemLevels) - Math.min(...itemLevels) <= 25 }, naked, levels);
+    const enh = PVP.ENHANCEMENTS.map((_, i) => [...items, ...sets].reduce((sum, it) => sum + (it.enh?.[i] ?? 0), 0));
+    return { build, profile, enh, fighter: PVP.createFighter(profile, enh, levels), total: STATS.reduce((sum, s) => sum + profile[s], 0) };
+  }
+
+  /** What is worn in Build My Own as a PvP fighter, or null. */
+  function builderFighter(rules, levels, naked) {
+    const setup = builtSetup(rules);
+    if (!setup) return null;
+    const totals = Object.fromEntries(STATS.map((s) => [s, setup.sets.reduce((sum, set) => sum + set.bonus[s], 0)]));
+    for (const { item, forge } of equipped.values()) {
+      const known = itemsById.get(item.id);
+      const got = known ? PVP.pieceStats(known, forgeItem(known, forge), levels) : item;
+      for (const s of STATS) totals[s] += got[s];
+    }
+    return pvpFighter({ totals, refs: [...setup.sets.map((set) => ({ set })), ...Object.values(setup.customItemsBySlot).map((item) => ({ item }))] }, levels, naked);
+  }
+
+  async function runPvp(hardest) {
+    const run = ++latestPvpRun;
+    const status = document.getElementById('pvpStatus');
+    const output = document.getElementById('pvpOutput');
+    let paused = Date.now();
+    const job = {
+      check() { if (run !== latestPvpRun) throw CANCELLED; },
+      progress(message) { status.textContent = `${message}…`; },
+      async breathe() {
+        if (Date.now() - paused < 40) return;
+        await new Promise((resolve) => { setTimeout(resolve, 0); });
+        job.check();
+        paused = Date.now();
+      },
+    };
+    output.replaceChildren();
+    settings.save(PVP_KEY, Object.fromEntries(new FormData(pvpForm)));
+    try {
+      const rules = readRulesFromForm();
+      if (rules.maxLevel === null) { status.textContent = 'Enter your max equip level in the Setup Optimizer tab first.'; return; }
+      const [mine, naked] = [pvpLevels('m'), pvpStats('m')];
+      if (!hardest && STATS.every((s) => pvpStats('o')[s] === 0)) { status.textContent = 'Type the opponent\'s stats first. If they are hidden, use "Find the hardest set to beat" for the worst case.'; return; }
+      const attackers = await pvpCandidates(mine, naked, rules, job);
+      if (attackers.length === 0) throw new Error('no sets exist at this level');
+      let opponent = null;
+      if (hardest) {
+        // The opponent wears gear too, so they get the gear buffs of the preset, and your own stats without gear
+        const preset = pvpForm.elements.o_preset.value;
+        const theirs = { ...Object.fromEntries(PVP.BUFFS.gear.map((name) => [name, PVP.presetLevel(preset, name, dataset.potions)])), ...pvpLevels('o') };
+        const { defender } = await PVP.hardestToBeat(attackers, await pvpCandidates(theirs, naked, rules, job), job);
+        opponent = defender;
+      }
+      const target = opponent?.fighter ?? PVP.createFighter(pvpStats('o'), PVP.ENHANCEMENTS.map((_, i) => pvpNumber(`e_${i}`, 1000)), pvpLevels('o'));
+      job.progress('Finding the best sets against it');
+      const found = await PVP.best(attackers, ({ fighter }, trials) => { const { win, none } = PVP.odds(fighter, target, trials); return win + none / 1000; }, job);
+      const result = (candidate) => ({ ...candidate, ...PVP.odds(candidate.fighter, target, 4000) });
+      const own = builderFighter(rules, mine, naked);
+      renderPvp({ opponent, results: found.map(result).sort((a, b) => b.win - a.win), own: own && result(own), rules, deflected: PVP.deflected(found[0].fighter, target) });
+      status.textContent = '';
+    } catch (error) {
+      if (error === CANCELLED) return;
+      console.error(error);
+      status.textContent = `Calculation failed: ${error.message}`;
+    }
+  }
+
+  function renderPvp({ opponent, results, own, rules, deflected }) {
+    const pct = (value) => `${(value * 100).toFixed(0)}%`;
+    const setup = ({ build }) => toResult(build, rules);
+    pvpResults = [...results, ...(opponent ? [opponent] : [])].map(setup);
+    const names = ({ build }) => build.refs.map((ref) => nameHtml(ref.set ?? itemsById.get(ref.item.id) ?? ref.item)).join(' + ');
+    const row = (candidate, i, label) => `<tr><td>${label}</td><td>${names(candidate)}</td>${candidate.win === undefined ? '<td></td><td></td>' : `<td><strong>${pct(candidate.win)}</strong></td><td>${pct(candidate.none)}</td>`}
+      ${STATS.map((s) => `<td class="stat-${s}">${formatNumber(candidate.profile[s])}</td>`).join('')}
+      <td>${i === null ? '' : `<button type="button" class="btn btn-secondary btn-sm" data-pvp-open="${i}">Open in builder</button>`}</td></tr>`;
+    const best = results[0];
+    const verdict = opponent ? `The hardest set found: even the best answer wins only ${pct(best.win)} of attacks.`
+      : best.win >= 0.55 ? `You can beat this player: the best set wins ${pct(best.win)} of attacks.` : best.win > 0 ? `This is a hard fight: the best set wins ${pct(best.win)} of attacks.` : 'No set at your level beats this player with these buffs.';
+    document.getElementById('pvpOutput').innerHTML = `
+      <h3>${verdict}</h3>
+      <div class="table-wrapper"><table class="data-table">
+        <thead><tr><th></th><th>Sets and items</th><th>You win</th><th>Unresolved</th>${STATS.map((s) => `<th class="stat-${s}">${STAT_LABELS[s]}</th>`).join('')}<th></th></tr></thead>
+        <tbody>${opponent ? row(opponent, results.length, 'Opponent') : ''}${results.map((r, i) => row(r, i, `#${i + 1}`)).join('')}${own ? row(own, null, 'Build My Own') : ''}</tbody>
+      </table></div>
+      <p class="muted">Stats are as your profile would show them with these buffs. "Unresolved" means nobody won after 50 rounds, or their Deflect stopped the attack. Both count as a failed attack.${deflected > 0 ? ` Their Deflect alone stops ${pct(deflected)} of attacks, whatever you wear.` : ''}</p>`;
   }
 
   // --- UI Rendering: My +1 Item List ---
@@ -1096,7 +1302,10 @@
                 <strong>#${item.number} ${escapeHtml(item.name)}</strong>
                 <div class="muted">Max Lvl ${item.rulesSnapshot?.maxLevel ?? '?'} | ${forgeText(item)} | ${item.slotsUsed + customItems.length}/9 slots${bisTag}</div>
               </div>
-              <button class="btn btn-danger btn-sm delete-saved-btn" data-saved-index="${idx}">Delete</button>
+              <div class="button-group">
+                <button class="btn btn-secondary btn-sm" data-saved-open="${idx}">Open in builder</button>
+                <button class="btn btn-danger btn-sm delete-saved-btn" data-saved-index="${idx}">Delete</button>
+              </div>
             </div>
             <div class="stats-bar">
               <div class="stat-box att"><span class="label">Att</span><span class="val">${formatNumber(item.totals.att)}</span></div>
@@ -1692,7 +1901,14 @@
     document.getElementById('builderClear').addEventListener('click', () => { equipped.clear(); renderBuilder(); });
     const builderView = document.getElementById('builderView');
     builderView.addEventListener('change', (e) => {
-      const { builderForge } = e.target.dataset;
+      const { builderForge, builderForgeAll, builderCompare } = e.target.dataset;
+      if (builderForgeAll !== undefined || builderCompare !== undefined) {
+        if (builderCompare !== undefined) compareId = e.target.value;
+        else for (const worn of equipped.values()) worn.forge = Number(e.target.value);
+        renderBuilder();
+        builderView.querySelector(builderCompare !== undefined ? '[data-builder-compare]' : '[data-builder-forge-all]').focus();
+        return;
+      }
       if (builderForge) {
         equipped.get(builderForge).forge = Number(e.target.value);
         renderBuilder();
@@ -1705,12 +1921,15 @@
       renderBuilder();
     });
     builderView.addEventListener('click', (e) => {
-      const { builderPick, builderRemove, builderSave } = e.target.dataset;
+      const { builderPick, builderRemove, builderRemoveSet, builderSave } = e.target.dataset;
       const rules = readRulesFromForm();
       if (builderPick) {
         openItemPicker(builderPick, rules.maxLevel ?? 10000, MAX_FORGE, (item) => { equip(builderPick, item); renderBuilder(); });
       } else if (builderRemove) {
         equipped.delete(builderRemove);
+        renderBuilder();
+      } else if (builderRemoveSet) {
+        for (const slot of dataset.sets.find((s) => s.id === Number(builderRemoveSet)).slots) equipped.delete(slot);
         renderBuilder();
       } else if (builderSave !== undefined) {
         const setup = builtSetup(rules);
@@ -1721,6 +1940,13 @@
         });
       }
     });
+
+    // Beat a Player
+    buildPvpForm();
+    pvpForm.addEventListener('submit', (e) => { e.preventDefault(); runPvp(false); });
+    document.getElementById('pvpHardest').addEventListener('click', () => runPvp(true));
+    pvpForm.addEventListener('change', (e) => { if (e.target.name.endsWith('_preset')) fillPreset(e.target.name[0]); });
+    document.getElementById('pvpOutput').addEventListener('click', (e) => { if (e.target.dataset.pvpOpen) openInBuilder(pvpResults[Number(e.target.dataset.pvpOpen)]); });
 
     // My +1 Item List CRUD + JSON export/import
     document.getElementById('myItemsFilters').addEventListener('input', renderPlusOneItemsTable);
@@ -1814,6 +2040,7 @@
     // Saved Setups & 1v1 Sim
     document.getElementById('savedFilters').addEventListener('input', updateSavedSetupsUI);
     document.getElementById('savedSetupsContainer').addEventListener('click', (e) => {
+      if (e.target.dataset.savedOpen) return openInBuilder(savedSetups[Number(e.target.dataset.savedOpen)]);
       const btn = e.target.closest('.delete-saved-btn');
       if (!btn) return;
       const idx = Number(btn.dataset.savedIndex);

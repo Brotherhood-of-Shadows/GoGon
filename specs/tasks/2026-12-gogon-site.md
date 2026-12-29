@@ -11,7 +11,7 @@ every page is to keep it simple: its users are not technical.
 - AC-1: `/gogon/arena`, `/gogon/chests` and `/gogon/guide` share one sign-in; `/arena/` links redirect.
 - AC-2: `/gogon-register`, `/gogon-recovery` and `/gogon-delete` replace the `/arena-` commands; accounts are kept.
 - AC-3: the chests page answers in words where to look for a chest and what a realm gives, with levels from the Guide.
-- AC-4: the guide page filters and sorts every kind by any stored stat, type or related name, highest first unless changed.
+- AC-4: the guide page filters and sorts every kind by any stored stat, type, enhancement (own or set bonus) or related name, with lists to pick from except for names and numbers, highest first unless changed.
 - AC-5: a list is read from MySQL at most every 10 minutes and filtered in the browser.
 - AC-6: view preferences stay in the browser's local storage; they can be lost without harm.
 - AC-7: the chests page plans a route: teleport to an area, walk up to 8 connected realms, return and repeat, ranked by past finds within the typed levels, showing each realm's level and the way from the realm before it, for normal chests (default), normal and event chests, event chests only, or one chest.

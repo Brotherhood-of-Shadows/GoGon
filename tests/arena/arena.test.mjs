@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { closeDatabase, getConnection } from '../../_gg_data/handler/gg_database.js';
 import { createArenaStore } from '../../_gg_data/handler/arenaStore.js';
 import { createArenaServer } from '../../arena/server.mjs';
-import { buildArenaCatalog } from '../../arena/catalog.mjs';
+import { buildArenaCatalog, potionLevels } from '../../arena/catalog.mjs';
 import { snapshotCrafting } from '../../catalog/snapshotCrafting.js';
 import { handleArenaCommand, handleArenaModal } from '../../discord_modules/arena.js';
 import { requeueGuideDetails } from '../../scripts/requeue_guide_details.mjs';
@@ -145,20 +145,20 @@ test('chest routes: checked realms and chests found, private to the account', as
 
 test('guide: compact lists with stats, ranks and drops, and one entry in full', async () => {
     const cookie = await signIn('bob');
-    await db.query("INSERT INTO items (id, name, rarity, stats, enhancements) VALUES (81, ?, 'Rare', ?, ?)",
-        ["Mentu\\'s Ore", JSON.stringify({ type: 'Ring', level: 5, attack: 7 }), JSON.stringify([{ name: 'Find Item', value: 3 }])]);
-    await db.query("INSERT INTO creatures (id, name, stats, imageUrl) VALUES (91, 'Ore Bat (Elite)', ?, 'https://cdn2.fallensword.com/creatures/91.jpg')",
-        [JSON.stringify({ class: 'Beast', level: 9, xp: { min: 10, max: 20 } })]);
+    await db.query("INSERT INTO items (id, name, rarity, stats, enhancements, setBonuses) VALUES (81, ?, 'Rare', ?, ?, ?)",
+        ["Mentu\\'s Ore", JSON.stringify({ type: 'Ring', level: 5, attack: 7 }), JSON.stringify([{ name: 'Find Item', value: 3 }, { name: 'Enhancement #58', value: 9 }]), JSON.stringify({ attack: 1, enhancements: [{ name: 'Soulless', value: 40 }] })]);
+    await db.query("INSERT INTO creatures (id, name, stats, enhancements, imageUrl) VALUES (91, 'Ore Bat (Elite)', ?, ?, 'https://cdn2.fallensword.com/creatures/91.jpg')",
+        [JSON.stringify({ class: 'Beast', level: 9, xp: { min: 10, max: 20 } }), JSON.stringify(['Dodge:45% - 50%', 'Piercing Strike:8%\u00a0-\u00a010%', 'Crushing Blow 20%'])]);
     await db.query('INSERT INTO creature_drops (creature_id, item_id) VALUES (91, 81)');
 
     const items = (await call('GET', '/api/guide/item', { cookie })).json;
     assert.deepEqual(items.groups, ['Type', 'Rarity', 'Set']);
     const ore = items.entries.find(([id]) => id === 81);
     assert.deepEqual([ore[1], ore[2], ore[3], ore[4][items.numbers.indexOf('Attack')], ore[4][items.numbers.indexOf('Defense')], ore[5], ore[6]],
-        ["Mentu's Ore", 5, ['Ring', 'Rare', null], 7, null, ['Ore Bat (Elite)'], { 'Find Item': 3 }]);
+        ["Mentu's Ore", 5, ['Ring', 'Rare', null], 7, null, ['Ore Bat (Elite)'], { 'Find Item': 3, 'Soulless (set bonus)': 40 }]);
     const creatures = (await call('GET', '/api/guide/creature', { cookie })).json;
     const bat = creatures.entries.find(([id]) => id === 91);
-    assert.deepEqual([bat[3], bat[4][creatures.numbers.indexOf('XP')], creatures.related, bat[5]], [['Beast', 'Elite'], 20, 'Drops', ["Mentu's Ore"]]);
+    assert.deepEqual([bat[3], bat[4][creatures.numbers.indexOf('XP')], creatures.related, bat[5], bat[6]], [['Beast', 'Elite'], 20, 'Drops', ["Mentu's Ore"], { Dodge: 50, 'Piercing Strike': 10, 'Crushing Blow': 20 }]);
 
     for (const kind of ['realm', 'master_realm', 'relic', 'quest', 'shop']) assert.equal((await call('GET', `/api/guide/${kind}`, { cookie })).status, 200, kind);
     const card = (await call('GET', '/api/guide/creature/91', { cookie })).json;
@@ -186,19 +186,26 @@ test('recovery signs out every session; delete needs the login and erases everyt
 });
 
 const row = (id, type, extra = {}) => ({ id, name: `Item ${id}`, rarity: 'Rare', stats: JSON.stringify({ type, level: 10, attack: 3900, defense: 5, armor: 0, damage: 1, hp: 0, ...extra.stats }),
-    crafting: extra.crafting ?? null, setName: extra.setName ?? null, setBonuses: extra.setBonuses ?? null });
+    enhancements: extra.enhancements ?? null, crafting: extra.crafting ?? null, setName: extra.setName ?? null, setBonuses: extra.setBonuses ?? null });
 
 test('catalog: best craft goes on items, set bonuses stay apart, items without known stats are left out', () => {
     const bonus = JSON.stringify({ attack: 100 });
     const { items, sets, unverified } = buildArenaCatalog([
         row(1, 'Weapon', { crafting: JSON.stringify({ attack: { min: 12, max: 120 } }), setName: "Mentu\\'s Set", setBonuses: bonus }),
-        row(2, 'Shield', { setName: "Mentu\\'s Set", setBonuses: bonus }),
+        row(2, 'Shield', { enhancements: JSON.stringify([{ name: 'Dodge', value: 30 }, { name: 'Elite Hunter', value: 50 }]), setName: "Mentu\\'s Set", setBonuses: bonus }),
         row(3, 'Ring', { stats: { defense: null, damage: null } }),
         row(4, 'Ring', { stats: { defense: undefined, damage: undefined } }),
     ]);
     assert.deepEqual(items.map(i => [i.id, i.att]), [[1, 4020], [2, 3900]]);
     assert.deepEqual(sets.map(s => [s.name, s.pieces, s.bonus.att]), [["Mentu's Set", [1, 2], 100]]);
     assert.equal(unverified, 2);
+    assert.deepEqual(items.map(i => i.craft?.att), [120, undefined]);
+    assert.deepEqual(items.map(i => i.enh), [undefined, [0, 0, 30, 0, 0, 0, 0]]);
+});
+
+test('potion levels: the highest of each buff, from the Guide text', () => {
+    const potion = text => ({ guideSections: JSON.stringify([{ heading: 'Notes', text: 'Bound' }, { heading: 'Skills', text }]) });
+    assert.deepEqual(potionLevels([potion('Flinch (level 300, 60 mins): -0.1%\nSide Step (level 500, 120 mins): +0.2%'), potion('Flinch (level 450, 90 mins): -0.1%'), { guideSections: null }]), { Flinch: 450, 'Side Step': 500 });
 });
 
 test('snapshot crafting ranges convert to the catalog shape', () => {

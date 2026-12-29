@@ -32,6 +32,7 @@
     <nav class="tab-nav" role="tablist">
       <button class="tab-button active" data-tab="optimizerTab" role="tab" aria-selected="true">Setup Optimizer</button>
       <button class="tab-button" data-tab="builderTab" role="tab" aria-selected="false">Build My Own</button>
+      <button class="tab-button" data-tab="pvpTab" role="tab" aria-selected="false">Beat a Player</button>
       <button class="tab-button" data-tab="itemsTab" role="tab" aria-selected="false">My +1 Item List <span class="pill" id="itemsCountPill">0</span></button>
       <button class="tab-button" data-tab="savedTab" role="tab" aria-selected="false">Saved Setups &amp; 1v1 Sim <span class="pill" id="savedCountPill">0</span></button>
       <button class="tab-button" data-tab="tournamentTab" role="tab" aria-selected="false">Tournament Meta (8–16P)</button>
@@ -193,6 +194,39 @@
           <button id="builderClear" class="btn btn-secondary">Clear all slots</button>
         </div>
         <div id="builderView"></div>
+      </div>
+    </section>
+
+    <!-- BEAT A PLAYER -->
+    <section id="pvpTab" class="tab-panel">
+      <div class="card">
+        <h2>Beat a player</h2>
+        <p class="muted">For normal player fights, where buffs and potions work. In the arena they don't, so use the Setup Optimizer there. Your max level and Hell Forge come from the Setup Optimizer tab, and you are the one attacking.</p>
+        <form id="pvpForm">
+          <div class="pvp-sides">
+            <fieldset>
+              <legend>Opponent</legend>
+              <p class="muted">Type the stats their profile shows. Hidden stats? Use "Find the hardest set to beat" for the worst case.</p>
+              <div id="pvpStats_o" class="stat-grid"></div>
+              <label class="field"><span>Their buffs</span><select name="o_preset"></select></label>
+              <details><summary>Change their buffs and enhancements</summary><div id="pvpBuffs_o"></div><h4>Enhancements</h4><div id="pvpEnh" class="stat-grid"></div></details>
+            </fieldset>
+            <fieldset>
+              <legend>You</legend>
+              <p class="muted">Your stats with no gear and no buffs on, from your profile. Leave them empty if you don't know them; the odds will be a little too low.</p>
+              <div id="pvpStats_m" class="stat-grid"></div>
+              <label class="field"><span>Your buffs</span><select name="m_preset"></select></label>
+              <details><summary>Change your buffs</summary><div id="pvpBuffs_m"></div></details>
+            </fieldset>
+          </div>
+          <div class="button-group">
+            <button type="submit" class="btn btn-primary">Find sets that beat this player</button>
+            <button type="button" id="pvpHardest" class="btn btn-secondary">Find the hardest set to beat</button>
+          </div>
+        </form>
+        <p id="pvpStatus" role="status"></p>
+        <div id="pvpOutput"></div>
+        <p class="muted">These odds are estimates. The game doesn't publish how a fight is calculated, so compare them with your real fights.</p>
       </div>
     </section>
 
@@ -633,7 +667,8 @@
       <input type="number" name="max" min="1" placeholder="Max level" aria-label="Max level" />
       <select name="slot" aria-label="Has a piece for"><option value="">Any slot</option></select>
     </form>
-    <p class="muted" role="status"><span id="setPickerCount"></span> Click a column to sort. Stats include best craft, Hell Forge 5 and the set bonus.</p>
+    <label class="check-line"><input type="checkbox" id="setPickerMine" form="setPickerFilters" /> Show my build's total stats with each set added</label>
+    <p class="muted"><span role="status" id="setPickerCount"></span> Click a column to sort. Stats include best craft, Hell Forge 5 and the set bonus. <span id="setPickerWins"></span></p>
     <div id="setPickerTable"></div>
   </dialog>
 
@@ -649,6 +684,7 @@
 
   <script src="moves.js"></script>
   <script src="engine.js"></script>
+  <script src="pvp.js"></script>
   <script src="site.js"></script>
   <script src="tracker.js"></script>
   <script src="app.js"></script>

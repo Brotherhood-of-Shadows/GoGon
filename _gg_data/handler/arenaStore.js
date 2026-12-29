@@ -198,7 +198,8 @@ export function createArenaStore(db, { now = Date.now } = {}) {
         },
 
         /** Equippable catalog rows for buildArenaCatalog(). */
-        catalogRows: () => db.query(`SELECT id, name, rarity, stats, crafting, setId, setName, setBonuses FROM items
+        potionRows: () => db.query("SELECT guideSections FROM items WHERE stat_type = 'Potion' AND guideSections IS NOT NULL"),
+        catalogRows: () => db.query(`SELECT id, name, rarity, stats, enhancements, crafting, setId, setName, setBonuses FROM items
             WHERE stat_type IN (${SLOTS.map(() => '?').join(', ')}) ORDER BY id`, SLOTS),
     };
 }

@@ -782,3 +782,18 @@ label.step-name { cursor: pointer; }
   .route-form .btn { grid-column: 1 / -1; }
   .route-summary { position: static; }
 }
+
+/* Build My Own: comparison, and Beat a Player */
+.compare { margin-top: 14px; }
+.compare select { width: auto; max-width: 100%; margin-left: 8px; }
+.check-line { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.check-line[hidden] { display: none; }
+.check-line input { width: auto; }
+.pvp-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 14px 0; }
+.pvp-sides fieldset { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; background: var(--surface-alt); }
+.pvp-sides legend { padding: 0 6px; font-weight: 700; }
+.pvp-sides summary { margin-top: 12px; cursor: pointer; color: var(--primary); }
+.pvp-sides h4 { margin: 14px 0 8px; }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; align-items: end; margin-bottom: 12px; }
+@media (max-width: 900px) { .pvp-sides { grid-template-columns: 1fr; } }
+.data-table .text-ok, .data-table .text-warn { font-size: inherit; }

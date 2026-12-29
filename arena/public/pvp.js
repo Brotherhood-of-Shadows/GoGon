@@ -1,0 +1,291 @@
+'use strict';
+
+/**
+ * Player against player outside the arena, where buffs, potions and enhancements count. No page code, so tests/arena/pvp.test.mjs can run it.
+ * Buff texts: discord_modules/updated-buff-list.html. How they add up follows the notes in github.com/cristimirt/fallenswordtoolkit (MIT).
+ * shortcut: the game publishes no fight formula, so these are estimates; correct them when real fights disagree: RATES, the ±5% on attack and damage only,
+ * and chances "in combat" that are drawn once, as the fight starts.
+ */
+(function initPvpEngine(root) {
+  const STATS = ['att', 'def', 'arm', 'dam', 'hp'];
+  const ROUNDS = 50; // then the combat is unresolved
+  // Combat enhancements (docs/Enhancements/enhancements.html), in the order of an item's `enh`. Hypnotize and Soulless are left out: nobody knows how often they work
+  const ENHANCEMENTS = ['Piercing Strike', 'Critical Hit', 'Dodge', 'Nullify', 'Reinforced Armor', 'First Strike', 'Duelist'];
+  // How often each works at 100%, from players' tests. Duelist always works: +10% attack and damage
+  const RATES = [0.26, 0.02, 0.04, 0.05, 0.25, 0.11, 0.1];
+
+  // [buff, % per level]: raises the 100% limit of the enhancement in the same place of ENHANCEMENTS
+  const LIMITS = [['Sharpen', 0.1], ['Critical Strike', 0.1], ['Side Step', 0.2], ['Degrade', 0.2], null, null, ['Riposte', 0.2]];
+
+  // [buff, % per level, stats]: more of the stats a player has without gear
+  const BASE = [['Rage', 0.2, ['att']], ['Fury', 0.1, ['att', 'dam']], ['Berserk', 0.2, ['dam']], ['Evade', 0.1, ['def']], ['Fortify', 0.1, ['arm']], ['Rock Skin', 0.1, ['def', 'arm']],
+    ['Aura of Protection', 0.1, ['def', 'arm', 'hp']], ['Great Vigor', 0.2, ['hp']], ['Stout Hearted', 0.5, ['hp']]];
+  // [buff, % per level, slot]: more of one item's stats
+  const PIECE = [['Enchant Weapon', 0.1, 'Weapon'], ['Enchant Helmet', 0.1, 'Helmet'], ['Enchanted Armor', 0.1, 'Armor'], ['Iron Fist', 0.1, 'Gloves'], ['Enchant Boots', 0.1, 'Boots'],
+    ['Enchant Shield', 0.1, 'Shield'], ['Enchant Ring', 0.1, 'Ring'], ['Cursed Ring', 0.2, 'Ring'], ['Enchant Amulet', 0.1, 'Amulet'], ['Enchant Rune', 0.1, 'Rune'], ['Cursed Rune', 0.2, 'Rune']];
+  // [buff, % per level, stats, when]: sets = for each complete set, allSet = every item belongs to a set, complete = and that set is complete,
+  // close = item levels within 25, epic and common = for each such item
+  const GEAR = [['Keen Edge', 0.1, ['att'], 'sets'], ['Shield Wall', 0.05, ['def'], 'sets'], ['Armor Boost', 0.05, ['arm'], 'sets'], ['Smashing Hammer', 0.05, ['dam'], 'sets'], ['Vitality', 0.1, ['hp'], 'sets'],
+    ['Coordinated Attack', 0.05, ['att', 'dam'], 'allSet'], ['Coordinated Defense', 0.05, ['def', 'arm'], 'allSet'], ['Balanced Attack', 0.05, ['att', 'dam'], 'close'], ['Balanced Defense', 0.05, ['def', 'arm'], 'close'],
+    ['Perfect Fit', 0.05, STATS, 'complete'], ['Invigorate', 0.01, STATS, 'epic'], ['Trendy', 0.01, STATS, 'common']];
+  // [buff, % per level, from, to]
+  const MOVES = [['Nightmare Visage', 0.25, ['att'], 'def'], ['Relentless', 0.15, ['dam'], 'att'], ['Aegis Shield', 0.15, ['def'], 'arm'], ['Barricade', 0.15, ['dam'], 'def'], ['Entrench', 0.25, ['dam'], 'arm'],
+    ['Severe Condition', 0.25, ['att', 'def', 'dam', 'arm'], 'hp']];
+  const FIGHT = ['Constitution', 'Sanctuary', 'Fortitude', 'Anchored', 'Chi Strike', 'Flinch', 'Terrorize', 'Dark Curse', 'Dispel Curse', 'Smite', 'Stumble', 'Deflect', 'Anti Deflect',
+    'Ageless', 'Wither', 'Golden Shield', 'Overwhelm', 'Shatter Armor', 'Hardened', 'Force Shield', 'Absorb', 'Shockwave',
+    'Bloodlust', 'Wear Down', 'Avenger', 'Stalwart Heart', 'Blood Thirst', 'Reflection', "Reaper's Lantern", 'Armor of Thorns', 'Healing Song', 'Healer', 'Block', 'Last Ditch', 'Undying Zone',
+    'Ignite', 'Enkindle', 'Poison', "Serpent's Pact", 'Stun', 'High Guard', 'Savagery', 'Invert', 'Swift Strike', 'Fumble', 'Tough as Nails',
+    'Sealed', 'Spell Breaker', 'Reckoning', 'Demoralize', 'Dirty Trick', 'Impenetrable Armor', 'Empower', ...LIMITS.filter(Boolean).map(([name]) => name)];
+  // Buffs with a downside or a condition, besides MOVES
+  const RISKY = ['Shield Strike', 'Gambler', 'Fist Fight', 'Heavy Weight'];
+  // These work only for the player who starts the fight, or only for the one attacked
+  const ATTACK_ONLY = ['Bloodlust', 'Wear Down', 'Reckoning', 'Demoralize', 'Anti Deflect'];
+  const DEFEND_ONLY = ['Smite', 'Stumble', 'Fumble', 'Deflect', 'Dirty Trick', 'Impenetrable Armor', 'Swift Strike'];
+  const names = (list) => list.map(([name]) => name);
+  /** gear: raise the stats shown on a profile. fight: act in the fight. optional: have a downside or a condition, so presets leave them off. */
+  const BUFFS = { gear: ['Epic Forge', 'Epic Craft', 'Attune', 'All For One', 'Defensive Aura', 'Layered Armor', ...names(PIECE), ...names(GEAR), ...names(BASE)], fight: FIGHT, optional: [...names(MOVES), ...RISKY] };
+
+  const MAX_LEVEL = { Deflect: 175, Stumble: 175, Fumble: 175 };
+  // docs/ComposingGuide/composing-skills.html
+  const COMPOSED = { 'Keen Edge': 350, 'Coordinated Defense': 350, 'Coordinated Attack': 350, 'Shield Wall': 355, Sanctuary: 400, 'Anti Deflect': 350, 'Smashing Hammer': 480, Terrorize: 350, Flinch: 400,
+    Constitution: 350, 'Armor Boost': 350, Ageless: 350, Anchored: 250, Healer: 350 };
+  const PRESETS = { none: 'No buffs', regular: 'Regular buffs (175)', high: '209 buffs', composed: 'Composed potions, the rest 175', potions: 'Biggest potions in the game' };
+  /** A buff's level in a preset. `potions` is the highest level any potion gives: { buff: level }. */
+  function presetLevel(preset, name, potions = {}) {
+    if (preset === 'none' || BUFFS.optional.includes(name)) return 0;
+    const level = { regular: 175, high: 209, composed: COMPOSED[name] ?? 175, potions: Math.max(209, COMPOSED[name] ?? 0, potions[name] ?? 0) }[preset];
+    return Math.min(level, MAX_LEVEL[name] ?? Infinity);
+  }
+
+  const levelOf = (levels, name) => Math.min(levels[name] ?? 0, MAX_LEVEL[name] ?? Infinity);
+  // The first rounding drops float noise: 1000 x 10% must not become 101
+  const share = (value, pct) => Math.ceil(Number(((value * pct) / 100).toFixed(6)));
+
+  /** One forged item with its owner's buffs. `item` is the same item before the Hell Forge. */
+  function pieceStats(item, forged, levels) {
+    const pct = PIECE.reduce((sum, [name, per, slot]) => sum + (slot === item.slot ? per * levelOf(levels, name) : 0), 0);
+    return Object.fromEntries(STATS.map((s) => [s, forged[s] <= 0 ? forged[s]
+      : forged[s] + share(forged[s] - item[s], 0.5 * levelOf(levels, 'Epic Forge')) + share(item.craft?.[s] ?? 0, 0.5 * levelOf(levels, 'Epic Craft')) + share(forged[s], pct)]));
+  }
+
+  /** The stats a profile shows. gear: { totals, bonus, eliteBonus, sets, allSet, complete, close, epic, common }, where totals hold bonus (all set bonuses) and that holds eliteBonus (of Super Elite sets); naked: the player's stats without gear or buffs. */
+  function profileStats(gear, naked, levels) {
+    const of = (name) => levelOf(levels, name);
+    const base = (s) => naked[s] + share(naked[s], BASE.reduce((sum, [name, per, stats]) => sum + (stats.includes(s) ? per * of(name) : 0), 0));
+    const bonus = (s) => share(Math.max(0, gear.bonus[s]), 0.05 * of('Attune')) + share(Math.max(0, gear.eliteBonus[s]), 0.1 * of('All For One'));
+    const out = Object.fromEntries(STATS.map((s) => [s, Math.max(0, gear.totals[s] + bonus(s) + base(s))]));
+    out.def += share(Math.max(0, gear.totals.att - gear.bonus.att), 0.05 * of('Defensive Aura'));
+    out.arm += share(Math.max(0, gear.totals.dam - gear.bonus.dam), 0.05 * of('Layered Armor'));
+    for (const when of ['sets', 'allSet', 'complete', 'close', 'epic', 'common']) {
+      for (const s of STATS) {
+        const pct = GEAR.reduce((sum, [name, per, stats, rule]) => sum + (rule === when && stats.includes(s) ? per * levelOf(levels, name) * Number(gear[when]) : 0), 0);
+        out[s] += share(out[s], pct);
+      }
+    }
+    return out;
+  }
+
+  /** A fighter from profile stats, its enhancements (% each, as in ENHANCEMENTS) and its buffs. */
+  function createFighter(profile, enh, levels) {
+    const of = (name) => levelOf(levels, name);
+    const s = { ...profile };
+    s.def += share(s.def, 0.1 * of('Constitution'));
+    s.arm += share(s.arm, 0.1 * of('Sanctuary'));
+    const start = { ...s };
+    for (const [name, per, from, to] of MOVES) {
+      for (const stat of from) {
+        const moved = Math.min(s[stat], share(start[stat], per * of(name)));
+        s[stat] -= moved;
+        s[to] += moved;
+      }
+    }
+    s.hp += share(start.def, 0.1 * of('Fortitude')) + share(start.dam, 0.05 * of('Anchored')) + share(start.arm, 0.025 * of('Tough as Nails'));
+    s.dam += share(s.hp, 0.1 * of('Chi Strike'));
+    s.dam += share(s.dam, 0.025 * of('Heavy Weight'));
+    const [pierce, critical, dodge, nullify, reinforced, first, duelist] = RATES.map((rate, i) => {
+      const [limit, per] = LIMITS[i] ?? ['', 0];
+      return (rate * Math.min(100 + per * of(limit), (enh?.[i] ?? 0) * (1 + 0.001 * of('Empower')))) / 100;
+    });
+    return { ...s, of, enh: { pierce, critical, dodge, nullify, reinforced, first, duelist }, source: [profile, enh, levels] };
+  }
+
+  /** The share of attacks that Deflect stops before the fight. */
+  const deflected = (attacker, defender) => 0.0025 * defender.of('Deflect') * (1 - Math.min(1, 0.002 * attacker.of('Anti Deflect')));
+
+  /**
+   * How `attacker` does when it starts the fight. A fight nobody wins is a failed attack.
+   * @param {object} attacker From createFighter(). @param {object} defender The same.
+   * @returns {{win: number, none: number}} Shares of the fights; the rest is lost.
+   */
+  function odds(attacker, defender, trials) {
+    const deflect = deflected(attacker, defender);
+    const usual = facing(attacker, defender);
+    const active = (levels) => [...FIGHT, ...BUFFS.optional].filter((name) => levels[name] > 0);
+    const [attackerBuffs, defenderBuffs] = [active(attacker.source[2]), active(defender.source[2])];
+    let [win, none] = [0, 0];
+    for (let i = 0; i < trials; i++) {
+      if (chance(deflect)) { none++; continue; }
+      // Buffs that change other buffs: only then are both players worked out again
+      const stripped = chance(0.001 * attacker.of('Fist Fight')) || chance(0.001 * defender.of('Fist Fight'));
+      const mine = stripped ? {} : shaken(attacker, attackerBuffs, defender, true);
+      const theirs = stripped ? {} : shaken(defender, defenderBuffs, attacker, false);
+      const same = mine === attacker.source[2] && theirs === defender.source[2];
+      const result = fight(same ? usual : facing(changed(attacker, mine), changed(defender, theirs)));
+      if (result > 0) win++; else if (result === 0) none++;
+    }
+    return { win: win / trials, none: none / trials };
+  }
+
+  const chance = (p) => p > 0 && Math.random() < p;
+  const roll = () => 0.95 + Math.random() * 0.1;
+  const less = (value, part) => value * Math.max(0, 1 - part);
+  const changed = (me, levels) => (levels === me.source[2] ? me : createFighter(me.source[0], me.source[1], levels));
+
+  /**
+   * My buff levels after Sealed (two gone), Spell Breaker (one gone) and Reckoning (one doubled).
+   * shortcut: they pick among the buffs of the fight only; a real player also has others that can be hit, so their effect is a little too strong.
+   */
+  function shaken(me, buffs, foe, attacks) {
+    const levels = me.source[2];
+    const lost = (chance(0.002 * foe.of('Sealed')) ? 2 : 0) + (chance(0.001 * foe.of('Spell Breaker')) ? 1 : 0);
+    const doubled = attacks && chance(0.002 * me.of('Reckoning'));
+    if (buffs.length === 0 || (lost === 0 && !doubled)) return levels;
+    const out = { ...levels };
+    const any = () => buffs[Math.floor(Math.random() * buffs.length)];
+    if (doubled) out[any()] *= 2;
+    for (let i = 0; i < lost; i++) out[any()] = 0;
+    return out;
+  }
+
+  /** Both players with the other's buffs on them: [attacker, defender]. */
+  function facing(attacker, defender) {
+    const side = (me, foe, attacks) => {
+      const mine = (name, per) => per * me.of(name);
+      const theirs = (name, per) => per * foe.of(name);
+      return {
+        enh: { ...me.enh, pierce: less(me.enh.pierce, attacks ? theirs('Impenetrable Armor', 0.0025) : 0), critical: less(me.enh.critical, attacks ? theirs('Impenetrable Armor', 0.0025) : 0) },
+        att: less(me.att, theirs('Flinch', 0.001) + (attacks ? theirs('Fumble', 0.001) : 0)),
+        dam: less(me.dam, theirs('Terrorize', 0.001) + (attacks ? theirs('Stumble', 0.001) : 0)),
+        arm: less(me.arm, attacks ? theirs('Smite', 0.001) : 0),
+        def: me.def, cursed: less(me.def, theirs('Dark Curse', 0.002)), hp: me.hp,
+        // Chances drawn as the fight starts
+        halved: attacks ? theirs('Dirty Trick', 0.0025) : theirs('Demoralize', 0.0025), dispel: mine('Dispel Curse', 0.001), golden: mine('Golden Shield', 0.0005), overwhelm: mine('Overwhelm', 0.0005),
+        ageless: mine('Ageless', 0.002), wither: theirs('Wither', 0.002), shatter: less(theirs('Shatter Armor', 0.0005), mine('Hardened', 0.0005)), guard: mine('High Guard', 0.0005), savagery: mine('Savagery', 0.0005),
+        shieldStrike: mine('Shield Strike', 0.001), gambler: mine('Gambler', 0.001), invert: theirs('Invert', 0.002), stun: theirs('Stun', 0.001), ditch: mine('Last Ditch', 0.002),
+        undying: mine('Undying Zone', 0.001), swift: attacks ? 0 : mine('Swift Strike', 0.001),
+        ignite: mine('Ignite', 0.001), burn: 0.1 * (1 + mine('Enkindle', 0.002)), poison: mine('Poison', 0.001), venom: 0.2 * (1 + mine("Serpent's Pact", 0.002)),
+        // Every round, or every hit
+        bloodlust: attacks ? mine('Bloodlust', 0.00025) : 0, worn: attacks ? 0 : theirs('Wear Down', 0.00025), avenger: mine('Avenger', 0.0003), stalwart: mine('Stalwart Heart', 0.0003),
+        thirst: mine('Blood Thirst', 0.002), reflection: mine('Reflection', 0.002), lantern: mine("Reaper's Lantern", 0.0005), thorns: mine('Armor of Thorns', 0.0005), song: mine('Healing Song', 0.0005),
+        healer: mine('Healer', 0.0001), block: mine('Block', 0.0001), force: mine('Force Shield', 0.001), absorb: mine('Absorb', 0.001), shock: mine('Shockwave', 0.001),
+      };
+    };
+    return [side(attacker, defender, true), side(defender, attacker, false)];
+  }
+
+  /** A player as the fight starts, with every chance of that moment drawn. */
+  function enter(side) {
+    const half = chance(side.halved) ? 0.5 : 1;
+    const enh = Object.fromEntries(Object.entries(side.enh).map(([name, rate]) => [name, rate * half]));
+    let { att, dam, arm } = side;
+    let def = chance(side.dispel) ? side.def : side.cursed;
+    att *= 1 + enh.duelist;
+    dam *= 1 + enh.duelist;
+    const start = [att, def, arm, dam];
+    if (chance(side.guard)) { def += start[0]; arm += start[3]; }
+    if (chance(side.savagery)) { att += start[1]; dam += start[2]; }
+    if (chance(side.golden)) { def *= 2; arm *= 2; }
+    if (chance(side.overwhelm)) { att *= 1.5; dam *= 1.5; }
+    if (chance(side.shatter)) arm /= 2;
+    if (chance(side.shieldStrike)) { dam *= 2; def = 0; }
+    let hp = side.hp * (chance(side.ageless) ? 2 : 1) * (chance(side.wither) ? 0.5 : 1);
+    if (chance(side.gambler)) {
+      const lucky = Math.floor(Math.random() * 5);
+      [att, def, arm, dam, hp] = [att, def, arm, dam, hp].map((value, i) => value * (i === lucky ? 3 : 0.5));
+    }
+    if (chance(side.invert)) [def, arm] = [arm, def];
+    hp = Math.max(1, hp);
+    return { side, enh, att, def, arm, dam, hp, max: hp, skip: 0, hits: 0, lanterns: 0, stored: 0, stunned: chance(side.stun),
+      extra: [chance(side.ignite) ? side.burn : 0, chance(side.poison) ? side.venom : 0], ditch: chance(side.ditch) };
+  }
+
+  /** One attack in a round. */
+  function strike(from, to, round) {
+    if (from.skip > 0) { from.skip--; return; }
+    if (chance(from.side.thirst)) to.hp *= 0.95;
+    if ((from.stunned && Math.random() < 0.5) || chance(to.enh.dodge)) return;
+    const critical = chance(from.enh.critical); // it ignores attack and defense
+    const att = from.att * (1 + from.side.avenger * Math.min(5, from.hits));
+    if (!critical && att * roll() <= less(to.def, to.side.worn * (round - 1))) return;
+    const armor = to.arm * (1 + to.side.stalwart * Math.min(5, to.hits)) * (chance(to.enh.reinforced) ? 1.25 : 1) * (chance(from.enh.pierce) ? 0.5 : 1);
+    let damage = (from.dam * (1 + from.side.bloodlust * (round - 1)) * roll() + from.stored - armor) * (critical ? 2 : 1) * (1 + from.extra[0] * Math.random() + from.extra[1] * Math.random())
+      * (chance(to.enh.nullify) ? 0.8 : 1) * (chance(to.side.absorb) ? 0.75 : 1);
+    damage = chance(to.side.block) ? 0 : chance(to.side.force) ? 1 : Math.max(1, damage);
+    from.stored = 0;
+    to.stored = damage * to.side.reflection;
+    to.hits++;
+    to.hp -= damage;
+    if (from.side.lantern > 0 && from.lanterns++ < 3) { to.max = less(to.max, from.side.lantern); to.hp = Math.min(to.hp, to.max); }
+    from.hp = Math.min(from.max, from.hp + damage * from.side.song) - damage * to.side.thorns;
+    if (chance(from.side.shock)) to.skip = Math.max(to.skip, 1);
+  }
+
+  /** One fight: 1 when the attacker wins, -1 when the defender does, 0 when it is unresolved. */
+  function fight([a, d]) {
+    const [x, y] = [enter(a), enter(d)];
+    if (chance(y.enh.first)) x.skip = 1;
+    const order = chance(d.swift) ? [y, x] : [x, y];
+    const undying = chance(a.undying) || chance(d.undying);
+    for (let round = 1; round <= ROUNDS; round++) {
+      for (const [from, to] of [order, [order[1], order[0]]]) {
+        strike(from, to, round);
+        for (const player of [to, from]) {
+          if (player.hp > 0) continue;
+          if (undying && round <= 2) player.hp = 1;
+          else if (player.ditch) { player.hp = 1; player.ditch = false; }
+          else return player === y ? 1 : -1;
+        }
+      }
+      for (const player of order) if (chance(player.side.healer)) player.hp = player.max;
+    }
+    return 0;
+  }
+
+  // --- Searches over [{ fighter, total }] ---
+  /** Keeps the best by `score(candidate, trials)`, with more fights for fewer candidates each time. job.check() may throw to stop. */
+  async function best(candidates, score, job, count = 8) {
+    let list = candidates;
+    for (const [trials, keep] of [[12, 300], [100, 40], [1000, count]]) {
+      const scored = [];
+      for (const candidate of list) {
+        scored.push([score(candidate, trials), candidate]);
+        await job.breathe();
+      }
+      list = scored.sort((a, b) => b[0] - a[0] || b[1].total - a[1].total).slice(0, keep).map(([, candidate]) => candidate);
+    }
+    return list;
+  }
+
+  /**
+   * The defender whose best counter wins least. Each step adds the best counter to the last answer to the attackers a defender must survive.
+   * shortcut: stops after `steps`, so a slightly harder build may exist; raise it if answers change much between runs.
+   * @returns {Promise<{defender: object, counter: object, win: number}>}
+   */
+  async function hardestToBeat(attackers, defenders, job, steps = 8) {
+    const known = [];
+    let hardest = null;
+    let [defender] = [...defenders].sort((a, b) => b.total - a.total);
+    for (let step = 1; step <= steps; step++) {
+      job.progress(`Looking for the hardest set to beat, step ${step} of ${steps}`);
+      const [counter] = await best(attackers, (a, trials) => odds(a.fighter, defender.fighter, trials).win, job, 1);
+      const { win } = odds(counter.fighter, defender.fighter, 4000);
+      if (!hardest || win < hardest.win) hardest = { defender, counter, win };
+      if (known.includes(counter)) break;
+      known.push(counter);
+      [defender] = await best(defenders, (d, trials) => -Math.max(...known.map((a) => odds(a.fighter, d.fighter, trials).win)), job, 1);
+    }
+    return hardest;
+  }
+
+  root.PvpEngine = { BUFFS, ATTACK_ONLY, DEFEND_ONLY, ENHANCEMENTS, PRESETS, presetLevel, pieceStats, profileStats, createFighter, deflected, odds, best, hardestToBeat };
+})(typeof window === 'undefined' ? globalThis : window);
