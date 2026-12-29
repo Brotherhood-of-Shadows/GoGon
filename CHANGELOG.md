@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Dashboard: **Enable all** and **Disable all** buttons in the Modules tab.
 - Discord `/guide` and `/chests` are removed: the guide and chests pages of the GoGon site replace them. Chests are still recorded and the catalog is still collected.
 - Beat a Player: finds gear for players who wear only epics, or epics next to a set or two.
 - Beat a Player: for a cloaked player it now tries every combination of sets with at most two single items against the red numbers, and shows the six best guesses. It can take a minute.

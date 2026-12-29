@@ -47,6 +47,8 @@ function respond(url, init) {
     const u = new URL(url, 'http://127.0.0.1');
     const p = u.pathname;
     if (p === '/api/session') return { csrf: 'csrf-token' };
+    if (p === '/api/modules/Broken') return { error: 'Database unavailable.' };
+    if (p.startsWith('/api/modules/')) return { ok: true };
     if (p === '/api/catalog/summary') return SUMMARY;
     if (p === '/api/catalog/guide-scan') return { ok: true };
     if (p === '/api/catalog/item-discovery') return init.method === 'POST' ? { ok: true } : ITEM_DISCOVERY;
@@ -102,6 +104,33 @@ before(async () => {
 
 const $ = sel => ui.document.querySelector(sel);
 const click = node => node.dispatchEvent(new ui.Event('click', { bubbles: true }));
+
+test('Enable all and Disable all switch only the modules that differ, after a confirmation, and name the ones that failed', async t => {
+    const show = (modules, paused = false) => ui.sources[0].handlers.state({ data: JSON.stringify({ ...STATE, engine: { paused },
+        modules: Object.entries(modules).map(([id, enabled]) => ({ id, enabled, intervalMs: 60000, defaultIntervalMs: 60000, health: 'ok', lastRun: null })) }) });
+    const patches = () => requests.filter(r => r.method === 'PATCH').map(r => [r.url, JSON.parse(r.body)]);
+    t.after(() => ui.sources[0].handlers.state({ data: JSON.stringify(STATE) }));
+
+    show({ Crates: true, Broken: false, Titans: false });
+    const confirm = t.mock.method(ui.dom.window, 'confirm', () => false);
+    click($('#modules-enable-all'));
+    await flush();
+    assert.deepEqual(patches(), [], 'nothing changes without the confirmation');
+    confirm.mock.mockImplementation(() => true);
+    click($('#modules-enable-all'));
+    await flush();
+    assert.deepEqual(patches(), [['/api/modules/Broken', { enabled: true }], ['/api/modules/Titans', { enabled: true }]], 'a failure does not stop the rest');
+    assert.match($('#banner').textContent, /Not changed: Broken: Database unavailable/);
+
+    show({ Crates: true, Titans: true });
+    assert.equal($('#modules-enable-all').disabled, true);
+    requests.length = 0;
+    click($('#modules-disable-all'));
+    await flush();
+    assert.deepEqual(patches(), [['/api/modules/Crates', { enabled: false }], ['/api/modules/Titans', { enabled: false }]]);
+    show({ Crates: true, Titans: false }, true);
+    assert.ok($('#modules-enable-all').disabled && $('#modules-disable-all').disabled, 'off while an account switch pauses the engine');
+});
 
 test('live Guide coverage replaces stale counts and item failure shows the precise request ID and parser reason', async () => {
     ui.sources[0].handlers.state({ data: JSON.stringify({ ...STATE, catalog: { ...STATE.catalog,

@@ -81,7 +81,34 @@ function renderHeader() {
     if (a.state === 'failed-closed' && a.lastError) showBanner(a.lastError);
 }
 
+let switchingAll = false;
+
+function renderModuleButtons() {
+    for (const [id, enabled] of [['modules-enable-all', true], ['modules-disable-all', false]]) {
+        document.getElementById(id).disabled = switchingAll || state.engine.paused || state.modules.every(m => m.enabled === enabled);
+    }
+}
+
+async function setAllModules(enabled) {
+    const ids = state.modules.filter(m => m.enabled !== enabled).map(m => m.id);
+    if (!window.confirm(`${enabled ? 'Enable' : 'Disable'} ${ids.length} module(s): ${ids.join(', ')}?`)) return;
+    switchingAll = true;
+    renderModuleButtons();
+    const failed = [];
+    for (const id of ids) {
+        try { await api('PATCH', `/api/modules/${encodeURIComponent(id)}`, { enabled }); }
+        catch (e) { failed.push(`${id}: ${fieldMessage(e)}`); }
+    }
+    switchingAll = false;
+    renderModuleButtons();
+    if (failed.length) showBanner(`Not changed: ${failed.join(' ')}`);
+    else showBanner(`${ids.length} module(s) ${enabled ? 'enabled' : 'disabled'}.`, 'ok');
+}
+document.getElementById('modules-enable-all').addEventListener('click', () => setAllModules(true));
+document.getElementById('modules-disable-all').addEventListener('click', () => setAllModules(false));
+
 function renderModules() {
+    renderModuleButtons();
     const body = document.getElementById('modules-body');
     const focused = document.activeElement?.closest?.('#modules-body tr')?.dataset.id;
     const rows = [];
