@@ -13,10 +13,14 @@ const seeded = (seed) => () => { seed = (Math.imul(seed, 1664525) + 1013904223) 
 const stats = (att = 0, def = 0, arm = 0, dam = 0, hp = 0) => ({ att, def, arm, dam, hp });
 const job = { check() {}, progress() {} };
 
-test('Hell Forge: exact floor, minimum bonus, negative stats untouched, never on the set bonus', () => {
-  assert.deepEqual(E.forgeItem(stats(3900 + 120), 5), stats(4422));
-  assert.deepEqual(E.forgeItem(stats(0, 530, 0, 0, 530), 5), stats(0, 583, 0, 0, 583));
+test('Hell Forge: even split, never on craft or set bonus, minimum by item level', () => {
+  const mask = { ...stats(0, 8775, 3795), craft: stats(0, 200, 120), level: 6050 }; // Snagger's Smiling Mask, as seen in the game
+  assert.deepEqual(E.forgeItem(mask, 5), stats(0, 9388, 4408));
+  assert.deepEqual(E.forgeItem(mask, 0), stats(0, 8775, 3795));
+  assert.deepEqual(E.forgeItem({ ...stats(100), level: 150 }, 5), stats(165)); // 50 + 5 x 3
+  assert.deepEqual(E.forgeItem({ ...stats(100), level: 149 }, 2), stats(114)); // 10 + 2 x 2
   assert.deepEqual(E.forgeItem(stats(100, -15), 5), stats(150, -15));
+  assert.deepEqual(E.forgeItem(stats(), 5), stats());
   assert.deepEqual(E.calculateEffectiveSetStats({ pieces: [stats(1000), stats(0, 1000)], bonus: stats(500) }, 5), stats(1600, 1100));
   const pair = { pieces: [{ slot: 'Ring', ...stats(1000) }, { slot: 'Rune', ...stats(0, 1000) }], bonus: stats() };
   assert.deepEqual(E.calculateEffectiveSetStats(pair, 5, { Ring: 0 }), stats(1000, 1100));

@@ -31,16 +31,22 @@
     return Math.min(max, Math.max(min, parsed));
   }
 
-  // --- Stats and Hell Forge (rounded down, never amplifies negative stats) ---
-  /** One item after Hell Forge. Its stats already include the perfect craft, which is forged too. */
+  // --- Stats and Hell Forge ---
+  /**
+   * One item after Hell Forge. The bonus is a percentage of the uncrafted points, at least minPoints plus the forge level
+   * for every 50 item levels, and is split evenly over the stats the item has: a small stat gains as much as a big one.
+   * `item` includes its perfect craft, repeated in item.craft.
+   */
   function forgeItem(item, hellForgeLevel) {
-    const tier = HELL_FORGE_TIERS[hellForgeLevel] || HELL_FORGE_TIERS[0];
-    const positiveSum = STATS.reduce((sum, s) => sum + Math.max(0, item[s]), 0);
-    // Everything is scaled by 100 to stay in whole numbers; fractions like 1.1 lose a point when floored
-    const base = positiveSum * 100;
-    const boosted = base + Math.max(positiveSum * tier.pct, tier.minPoints * 100);
-    const forge = (value) => (value > 0 ? Math.floor((value * boosted) / base) : value);
-    return Object.fromEntries(STATS.map((s) => [s, forge(item[s])]));
+    const level = HELL_FORGE_TIERS[hellForgeLevel] ? Number(hellForgeLevel) : 0;
+    const tier = HELL_FORGE_TIERS[level];
+    const base = (s) => item[s] - (item.craft?.[s] ?? 0);
+    const raised = STATS.filter((s) => base(s) > 0);
+    const points = raised.reduce((sum, s) => sum + base(s), 0);
+    const minPoints = tier.minPoints + level * Math.floor((item.level ?? 0) / 50);
+    // Rounded up: Snagger's Smiling Mask (8575 + 3675) gains 612.5 in each stat and shows 613 in the game
+    const bonus = raised.length ? Math.ceil(Math.max(points * tier.pct, minPoints * 100) / (100 * raised.length)) : 0;
+    return Object.fromEntries(STATS.map((s) => [s, item[s] + (raised.includes(s) ? bonus : 0)]));
   }
 
   /**

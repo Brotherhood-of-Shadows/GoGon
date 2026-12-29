@@ -18,7 +18,7 @@ export const GAME_ARENA = { baseHp: 10, fatiguePct: 10 };
 export const MAX_FORGE = 5;
 export const STAT_LABELS = { att: 'Att', def: 'Def', arm: 'Arm', dam: 'Dam', hp: 'HP' };
 export const CANCELLED = new Error('A newer calculation replaced this one');
-const RESULTS_KEY = `fallensword_arena_results_v1_${ARENA}`; // raise the version when engine.js calculates differently
+const RESULTS_KEY = `fallensword_arena_results_v2_${ARENA}`; // raise the version when engine.js calculates differently
 const MATCHUP_TRIALS = 300;
 
 export const dataset = await api('GET', 'catalog').catch((error) => {
