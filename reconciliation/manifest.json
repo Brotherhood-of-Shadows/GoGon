@@ -1068,7 +1068,7 @@
       "path": "scripts/control-plane/firefox-acceptance.mjs",
       "status": "root-only",
       "backupHash": null,
-      "rootHash": "254fb1d8b16e088521a7f97f6ceb6356a3728d0165564bc72340847fd48ed06a",
+      "rootHash": "89bddd57c7ae37817d7662a22ecda76fe2be3e2122f2fb9fbe949956629cd642",
       "disposition": "retain-root",
       "reviewState": "reviewed",
       "secretBearing": false,

@@ -16,6 +16,13 @@ fs.writeFileSync(path.join(profile, 'user.js'), [
     'user_pref("signon.rememberSignons", false);',
 ].join('\n'));
 const ff = spawn('C:\\Program Files\\Mozilla Firefox\\firefox.exe', ['--headless', '--no-remote', '--profile', profile, '--remote-debugging-port', '9333', '--width', '1280', '--height', '900'], { stdio: 'ignore' });
+// Runs however the script ends, so no profile is left in the temp folder. SIGKILL: Firefox must not write to it again.
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(1));
+process.on('exit', () => {
+    ff.kill('SIGKILL');
+    try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+    catch (error) { console.warn(`Could not delete the Firefox profile ${profile}: ${error.message}`); }
+});
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 let ws;
