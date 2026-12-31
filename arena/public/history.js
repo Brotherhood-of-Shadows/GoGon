@@ -10,12 +10,14 @@
   const yesNo = (value) => (value ? 'Yes' : 'No');
   const day = (iso) => new Date(iso).toLocaleDateString();
   const pct = (wins, losses) => (wins + losses > 0 ? (wins / (wins + losses)) * 100 : null);
+  const arenaPct = (p) => pct(p.arenasWon, p.arenas - p.arenasWon);
   const record = (wins, losses) => `${show(wins)} won, ${show(losses)} lost${wins + losses > 0 ? ` (${pct(wins, losses).toFixed(0)}% wins)` : ''}`;
   const sum = (list, key) => list.reduce((total, entry) => total + entry[key], 0);
   const button = (text, onclick, look = 'btn-secondary') => el('button', { type: 'button', className: `btn btn-sm ${look}`, onclick }, text);
   let me; // { username, master, playerId }
   let open = 'mine';
   let latest = 0;
+  let minArenas = 10; // one arena won out of one is 100%, which would lead the list
 
   function toast(message) {
     const banner = byId('toastBanner');
@@ -61,7 +63,7 @@
     return (!want.players || a.players === Number(want.players)) && ['specials', 'hellforge', 'epic'].every((key) => !want[key] || Number(a[key]) === Number(want[key]))
       && (!want.min || a.level >= Number(want.min)) && (!want.max || a.level <= Number(want.max));
   }
-  const totals = (p) => el('p', {}, el('strong', {}, `Fights: ${record(p.wins, p.losses)}. Arenas: ${show(p.arenasWon)} won of ${show(p.arenas)}.`), p.arenas > p.newest.length ? ` The newest ${p.newest.length} are listed.` : '');
+  const totals = (p) => el('p', {}, el('strong', {}, `Fights: ${record(p.wins, p.losses)}. Arenas: ${show(p.arenasWon)} won of ${show(p.arenas)}${p.arenas > 0 ? ` (${arenaPct(p).toFixed(2)}%)` : ''}.`), p.arenas > p.newest.length ? ` The newest ${p.newest.length} are listed.` : '');
 
   // --- One player: arenas, and for an account the setups worn ---
   const setupName = (setup) => `#${setup.number} ${setup.name}`;
@@ -115,20 +117,23 @@
   }
 
   async function players() {
-    const rows = await get(`players?${typeQuery()}`);
-    const search = el('input', { type: 'search', placeholder: 'Player name', 'aria-label': 'Player name' });
+    const rows = (await get(`players?${typeQuery()}`)).sort((a, b) => b.arenasWon - a.arenasWon || b.wins - a.wins); // the order among equal ratios
+    const search = el('input', { type: 'search' });
+    const least = el('input', { type: 'number', min: 1, step: 1, value: minArenas });
     const root = el('div');
     const draw = () => root.replaceChildren(list([
       { key: 'name', label: 'Player', text: true, value: (p) => p.name, cell: playerButton },
       { key: 'wins', label: 'Fights won', value: (p) => p.wins },
       { key: 'losses', label: 'Fights lost', value: (p) => p.losses },
-      { key: 'ratio', label: 'Wins', value: (p) => pct(p.wins, p.losses), cell: (p) => `${pct(p.wins, p.losses).toFixed(0)}%` },
+      { key: 'ratio', label: 'Fight win %', value: (p) => pct(p.wins, p.losses), cell: (p) => `${pct(p.wins, p.losses).toFixed(0)}%` },
       { key: 'arenasWon', label: 'Arenas won', value: (p) => p.arenasWon },
       { key: 'arenas', label: 'Arenas', value: (p) => p.arenas },
-    ], rows.filter((p) => p.name.toLowerCase().includes(search.value.trim().toLowerCase())), 'wins', 'No players found.'));
+      { key: 'arenaRatio', label: 'Arena win %', value: arenaPct, cell: (p) => `${arenaPct(p).toFixed(2)}%` },
+    ], rows.filter((p) => p.arenas >= minArenas && p.name.toLowerCase().includes(search.value.trim().toLowerCase())), 'arenaRatio', `No players with at least ${minArenas} arenas found.`));
     search.addEventListener('input', draw);
+    least.addEventListener('input', () => { minArenas = Math.max(1, Number(least.value) || 1); draw(); });
     draw();
-    return [el('h2', {}, 'Players'), el('div', { className: 'filter-bar' }, search), root];
+    return [el('h2', {}, 'Players'), el('div', { className: 'filter-bar' }, el('label', { className: 'field' }, el('span', {}, 'Player name'), search), el('label', { className: 'field' }, el('span', {}, 'Minimum arenas played'), least)), root];
   }
 
   const arenas = async () => [el('h2', {}, 'All arenas'), el('p', { className: 'muted' }, 'The newest 500 of this type.'), list([...arenaColumns, winnerColumn, dateColumn], await get(`arenas?${typeQuery()}`), 'id', 'No arenas of this type yet.')];
