@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Setup Optimizer: new menu, and nothing is calculated until **Find best builds** is pressed. Names to skip are chips, and **Reset to default** clears the menu.
+- Arena: win chances now count quality, not quantity. Opponents are ranked by strength and beating #1 counts twice as much as #2 and twelve times #12. The best Armor + Damage, Defense + Damage and Defense + Armor + Damage builds are always among them, with moves also Attack + Defense + Damage.
+- Arena without moves and Beat a Player: Attack equal to Defense now hits; with moves it must be above. Beat a Player now also has the 2% chance to hit when Attack is too low.
+- Arena: best builds and opponents can now wear several epics and other single items, not only one next to whole sets, which missed far stronger builds (level 100 with epics, for example). New **Min gear level** applies to everything generated; empty picks a sensible one. For arenas without epics, untick Epic in the Setup Optimizer or choose it in Build My Own. Best builds and win chances change.
+- Build My Own: **Save Setup** is there as soon as something is equipped, also without a max level or while win chances are still being calculated.
 - Dashboard: **Enable all** and **Disable all** buttons in the Modules tab.
 - Discord `/guide` and `/chests` are removed: the guide and chests pages of the GoGon site replace them. Chests are still recorded and the catalog is still collected.
 - Beat a Player: finds gear for players who wear only epics, or epics next to a set or two.

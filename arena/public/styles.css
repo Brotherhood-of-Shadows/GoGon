@@ -116,15 +116,31 @@ body {
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
 
-.grid-layout {
-  display: grid;
-  grid-template-columns: 365px 1fr;
-  gap: 20px;
-  align-items: start;
-}
-
-@media (max-width: 960px) {
-  .grid-layout { grid-template-columns: minmax(0, 1fr); }
+/* Setup Optimizer menu */
+.find-build { max-width: 920px; margin-inline: auto; }
+.find-build h2 { display: flex; align-items: center; gap: 8px; }
+.find-section { background: var(--surface-alt); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; margin: 0 0 16px; }
+.find-section h3 { margin: 0 0 12px; font-size: 1.05rem; }
+.find-section h4, .find-section > summary { margin: 0 0 8px; font-size: 0.95rem; font-weight: 700; color: var(--accent); }
+.find-section > summary { margin: 0; cursor: pointer; }
+.find-section > summary + * { margin-top: 10px; }
+.find-section .find-section { background: rgba(255, 255, 255, 0.03); margin: 4px 0 0; }
+.find-section .helper-note { margin: 0 0 10px; }
+.find-filters { border-color: rgba(240, 182, 74, 0.5); background: rgba(240, 182, 74, 0.06); }
+.find-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; align-items: start; }
+.rarity-boxes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 14px; }
+.rarity-box { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid; border-radius: 6px; background: color-mix(in srgb, currentColor 14%, transparent); font-size: 0.88rem; cursor: pointer; }
+.chip-input { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 6px; background: var(--field); border: 1px solid var(--border); border-radius: 6px; }
+.chip-input:focus-within { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(74, 144, 245, 0.35); }
+.chip-input > span { display: contents; }
+.chip-input input[type="text"] { flex: 1; min-width: 160px; width: auto; border: 0; background: none; box-shadow: none; }
+.chip-input button { border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; background: var(--surface-alt); color: var(--text); font-size: 0.85rem; cursor: pointer; }
+.chip-input button:hover { border-color: var(--danger); }
+.find-actions { justify-content: flex-end; }
+.find-actions .btn { padding: 12px 20px; font-size: 1rem; }
+@media (max-width: 640px) {
+  .find-pair { grid-template-columns: minmax(0, 1fr); }
+  .rarity-boxes { grid-template-columns: 1fr 1fr; }
 }
 
 .card, .panel {
@@ -613,7 +629,9 @@ select {
 /* Stat picker and matchups */
 .focus-stats { border: 0; padding: 0; margin: 0 0 14px; }
 .focus-stats legend { font-size: 0.85rem; font-weight: 600; margin-bottom: 8px; padding: 0; }
-.focus-stats .checkbox-label { align-items: flex-start; margin-bottom: 8px; font-size: 0.82rem; }
+.focus-stats .checkbox-label { display: flex; margin-bottom: 8px; }
+.focus-stats .tag { flex: none; display: inline-flex; align-items: center; gap: 5px; }
+.focus-stats .tag .icon { width: 16px; height: 16px; }
 .plus-one-box > summary + * { margin-top: 10px; }
 .matchups { background: var(--surface-alt); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; font-size: 0.88rem; }
 .matchup-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }

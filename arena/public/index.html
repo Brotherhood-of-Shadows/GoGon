@@ -48,138 +48,146 @@
 
     <!-- TAB 1: SETUP OPTIMIZER -->
     <section id="optimizerTab" class="tab-panel active only-arena">
-      <div class="grid-layout">
-        <aside class="card controls-card" id="optimizerControls">
-          <h2>Find a build</h2>
-          <p class="helper-note">Your browser recalculates when you change an option, which can take up to a minute. Rules you already tried open at once.</p>
+      <form class="card find-build" id="optimizerControls">
+        <div class="card-header-flex">
+          <h2><span class="icon" style="--i:14" aria-hidden="true"></span> Find a build</h2>
+          <span class="badge">Build calculator &amp; optimizer</span>
+        </div>
+        <p class="tip"><span class="icon" style="--i:16" aria-hidden="true"></span>Choose your options, then press Find best builds. It can take a minute or two at high levels<span class="only-moves">, longer here, because it also searches for a 10-move order</span>. Options you already tried open at once.</p>
 
-          <p class="helper-note only-moves">This arena takes longer, because it also searches for a 10-move order.</p>
-          <details class="plus-one-box only-moves">
-            <summary>Moves I have</summary>
-            <p class="helper-note">Untick the ones you haven't unlocked. Your builds won't use them; opponents still can.</p>
-            <div class="checkbox-grid" id="ownedMovesGroup"></div>
-          </details>
-
-          <div class="form-group">
-            <label for="maxEquipLevelInput">1. Max equip level</label>
-            <input type="number" id="maxEquipLevelInput" min="1" max="10000" placeholder="e.g. 500" />
+        <section class="find-section">
+          <h3>1. Core settings</h3>
+          <div class="find-pair">
+            <div class="form-group">
+              <label for="maxEquipLevelInput">Max equip level</label>
+              <input type="number" id="maxEquipLevelInput" min="1" max="10000" placeholder="e.g. 500" required />
+            </div>
+            <div class="form-group">
+              <label for="minLevelInput">Min gear level</label>
+              <input type="number" id="minLevelInput" min="1" max="10000" placeholder="Automatic" />
+              <p class="helper-note">For you and your opponents. Empty: every level up to max level 300, then 80% of the max level. Higher is faster.</p>
+            </div>
           </div>
-
-          <div class="form-group only-none">
-            <label for="styleSelect">Build style</label>
-            <select id="styleSelect">
-              <option value="any" selected>Any</option>
-              <option value="noAttack">Without attack (under 10% of stats)</option>
-              <option value="stacked">One stat stacked (60% or more)</option>
-              <option value="both">Without attack and one stat stacked</option>
-            </select>
-            <p class="helper-note">Without attack you still hit 2% of the time, over up to 100 turns.</p>
+          <div class="find-section">
+            <h4><span class="icon" style="--i:7" aria-hidden="true"></span> Hell Forge and single items</h4>
+            <p class="helper-note">Hell Forge adds up to 10% of an item's uncrafted points, shared equally between its stats. It applies to you and your opponents, never to the craft or set bonuses.</p>
+            <div class="find-pair">
+              <div class="form-group">
+                <label for="hellForgeSelect">Hell Forge level</label>
+                <select id="hellForgeSelect">
+                  <option value="0">Level 0 (+0%)</option>
+                  <option value="1">Level 1 (+1%, min +5)</option>
+                  <option value="2">Level 2 (+2%, min +10)</option>
+                  <option value="3">Level 3 (+3%, min +15)</option>
+                  <option value="4">Level 4 (+5%, min +25)</option>
+                  <option value="5" selected>Level 5 (+10%, min +50)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="plusOneSelect">Single items next to sets</label>
+                <select id="plusOneSelect">
+                  <option value="auto" selected>As many as make the build better</option>
+                  <option value="none">None, whole sets only</option>
+                </select>
+                <p class="helper-note">You can change the items on every result. Opponents always use the best ones.</p>
+              </div>
+            </div>
           </div>
+        </section>
 
+        <section class="find-section">
+          <h3>2. Stat priorities</h3>
+          <div class="find-pair only-none">
+            <div class="form-group">
+              <label for="styleSelect">Build style</label>
+              <select id="styleSelect">
+                <option value="any" selected>Any</option>
+                <option value="noAttack">Without attack (under 10% of stats)</option>
+                <option value="stacked">One stat stacked (60% or more)</option>
+                <option value="both">Without attack and one stat stacked</option>
+              </select>
+              <p class="helper-note">Without attack you still hit 2% of the time, over up to 100 turns.</p>
+            </div>
+          </div>
           <fieldset class="focus-stats">
-            <legend>2. Which stats should be highest?</legend>
-            <div id="focusStatsGroup">
-              <label class="checkbox-label"><input type="checkbox" value="att" /> <span><strong class="tag tag-att">Attack</strong> Above the enemy's Defense you always hit. Otherwise only 2% of the time.</span></label>
-              <label class="checkbox-label"><input type="checkbox" value="def" /> <span><strong class="tag tag-def">Defense</strong> At or above the enemy's Attack, they hit you only 2% of the time.</span></label>
-              <label class="checkbox-label"><input type="checkbox" value="arm" /> <span><strong class="tag tag-arm">Armor</strong> Subtracted from every hit you take.</span></label>
-              <label class="checkbox-label"><input type="checkbox" value="dam" /> <span><strong class="tag tag-dam">Damage</strong> What you deal per hit, minus their Armor.</span></label>
-              <label class="checkbox-label"><input type="checkbox" value="hp" /> <span><strong class="tag tag-hp">HP</strong> How much damage you can take.</span></label>
-            </div>
+            <legend>Which stats should be highest?</legend>
             <p class="helper-note">Results have the ticked stats above all others. Tick nothing for the best builds of any type.</p>
-          </fieldset>
-
-          <details class="plus-one-box">
-            <summary>Filters for my builds</summary>
-            <p class="helper-note">Use these for gear you can't get. Opponents are not limited by them.</p>
-          <div class="form-group">
-            <label>Allowed Rarities</label>
-            <div class="checkbox-grid" id="rarityFilterGroup">
-              <label class="checkbox-label"><input type="checkbox" value="Common" checked /> Common</label>
-              <label class="checkbox-label"><input type="checkbox" value="Rare" checked /> Rare</label>
-              <label class="checkbox-label"><input type="checkbox" value="Unique" checked /> Unique</label>
-              <label class="checkbox-label"><input type="checkbox" value="Legendary" checked /> Legendary</label>
-              <label class="checkbox-label"><input type="checkbox" value="Crystalline" checked /> Crystalline</label>
-              <label class="checkbox-label"><input type="checkbox" value="Super Elite" checked /> Super Elite</label>
-              <label class="checkbox-label"><input type="checkbox" value="Epic" checked /> Epic</label>
+            <div id="focusStatsGroup">
+              <label class="checkbox-label"><input type="checkbox" value="att" /> <strong class="tag tag-att"><span class="icon" style="--i:0" aria-hidden="true"></span> Attack</strong> <span><span class="only-none">At or above</span><span class="only-moves">Above</span> the enemy's Defense you always hit. Otherwise only 2% of the time.</span></label>
+              <label class="checkbox-label"><input type="checkbox" value="def" /> <strong class="tag tag-def"><span class="icon" style="--i:1" aria-hidden="true"></span> Defense</strong> <span><span class="only-none">Above</span><span class="only-moves">At or above</span> the enemy's Attack, they hit you only 2% of the time.</span></label>
+              <label class="checkbox-label"><input type="checkbox" value="arm" /> <strong class="tag tag-arm"><span class="icon" style="--i:2" aria-hidden="true"></span> Armor</strong> <span>Subtracted from every hit you take.</span></label>
+              <label class="checkbox-label"><input type="checkbox" value="dam" /> <strong class="tag tag-dam"><span class="icon" style="--i:3" aria-hidden="true"></span> Damage</strong> <span>What you deal per hit, minus their Armor.</span></label>
+              <label class="checkbox-label"><input type="checkbox" value="hp" /> <strong class="tag tag-hp"><span class="icon" style="--i:4" aria-hidden="true"></span> HP</strong> <span>How much damage you can take.</span></label>
             </div>
-          </div>
+          </fieldset>
+        </section>
 
+        <details class="find-section only-moves">
+          <summary>Moves I have</summary>
+          <p class="helper-note">Untick the ones you haven't unlocked. Your builds won't use them; opponents still can.</p>
+          <div class="checkbox-grid" id="ownedMovesGroup"></div>
+        </details>
+
+        <details class="find-section find-filters" open>
+          <summary>Filters for my builds</summary>
+          <p class="helper-note">Leave out gear you can't get. Opponents are not limited by this, except Epic: untick it for an arena without epics, and nobody wears them.</p>
+          <fieldset class="focus-stats">
+            <legend>Allowed rarities</legend>
+            <div class="rarity-boxes" id="rarityFilterGroup">
+              <label class="rarity-box q-common"><input type="checkbox" value="Common" checked /> Common</label>
+              <label class="rarity-box q-rare"><input type="checkbox" value="Rare" checked /> Rare</label>
+              <label class="rarity-box q-unique"><input type="checkbox" value="Unique" checked /> Unique</label>
+              <label class="rarity-box q-legendary"><input type="checkbox" value="Legendary" checked /> Legendary</label>
+              <label class="rarity-box q-super-elite"><input type="checkbox" value="Super Elite" checked /> Super Elite</label>
+              <label class="rarity-box q-crystalline"><input type="checkbox" value="Crystalline" checked /> Crystalline</label>
+              <label class="rarity-box q-epic"><input type="checkbox" value="Epic" checked /> Epic</label>
+            </div>
+          </fieldset>
           <div class="form-group">
-            <label class="checkbox-label">
-              <input type="checkbox" id="requireFullNineSlots" />
-              Only builds that fill all 9 slots
-            </label>
+            <label class="checkbox-label"><input type="checkbox" id="requireFullNineSlots" /> Only builds that fill all 9 slots</label>
             <p class="helper-note">Off: also shows builds with an open slot.</p>
           </div>
           <div class="form-group">
-            <label for="excludeSetsInput">Skip sets or +1 items you can't get (names, separated by commas)</label>
-            <input type="text" id="excludeSetsInput" autocomplete="off" placeholder="e.g. Pistos Set, Water Chomper Set" />
+            <label for="skipEntry">Skip sets or items you can't get (press Enter or a comma after each name)</label>
+            <div class="chip-input"><span id="skipChips"></span><input type="text" id="skipEntry" autocomplete="off" placeholder="Set or item name…" /></div>
+            <input type="hidden" id="excludeSetsInput" />
           </div>
+        </details>
 
-          </details>
+        <div class="button-group find-actions">
+          <button type="submit" class="btn btn-primary">Find best builds</button>
+          <button type="reset" class="btn btn-secondary">Reset to default</button>
+        </div>
+      </form>
 
-          <details class="plus-one-box">
-            <summary>Hell Forge and +1 items</summary>
-            <p class="helper-note">Hell Forge adds up to 10% of an item's uncrafted points, shared equally between its stats, so small stats gain the most. It applies to you and your opponents alike, on every item, never on the craft or on set bonuses.</p>
-          <div class="form-row">
-            <div class="form-group">
-              <label for="hellForgeSelect">Hell Forge Level</label>
-              <select id="hellForgeSelect">
-                <option value="0">Level 0 (+0%)</option>
-                <option value="1">Level 1 (+1%, min +5)</option>
-                <option value="2">Level 2 (+2%, min +10)</option>
-                <option value="3">Level 3 (+3%, min +15)</option>
-                <option value="4">Level 4 (+5%, min +25)</option>
-                <option value="5" selected>Level 5 (+10%, min +50)</option>
-              </select>
+      <section class="results-column" id="optimizerResults" hidden>
+        <div class="card results-header-card">
+          <div class="results-summary-row">
+            <div>
+              <h2 id="resultsHeading">Best builds</h2>
+              <p id="resultsMeta" class="muted" role="status"></p>
+            </div>
+            <div class="stat-legend">
+              <span class="tag tag-att">Att</span>
+              <span class="tag tag-def">Def</span>
+              <span class="tag tag-arm">Arm</span>
+              <span class="tag tag-dam">Dam</span>
+              <span class="tag tag-hp">HP</span>
             </div>
           </div>
-          <div class="form-group">
-            <label for="plusOneSelect">+1 item in the open slot</label>
-            <select id="plusOneSelect">
-              <option value="auto" selected>Best in slot, chosen for each build</option>
-              <option value="none">Leave it open</option>
-            </select>
-            <p class="helper-note">You can change the item on every result. Opponents always use the best one.</p>
+        </div>
+        <details class="card" open>
+          <summary><strong>Strongest opponents for these rules</strong></summary>
+          <p id="metaNote" class="muted"></p>
+          <div class="table-wrapper meta-table">
+            <table class="data-table">
+              <thead><tr><th>Opponent</th><th title="How much beating this opponent counts in the win chance">Counts for</th><th>Sets</th><th>Att</th><th>Def</th><th>Arm</th><th>Dam</th><th>HP</th><th></th></tr></thead>
+              <tbody id="metaTableBody"></tbody>
+            </table>
           </div>
-            <div class="form-group">
-              <label for="minEquipLevelInput">Min set level</label>
-              <input type="number" id="minEquipLevelInput" min="1" max="10000" value="1" />
-              <p class="helper-note">Rarely matters: the best builds already use high-level sets.</p>
-            </div>
-          </details>
-
-        </aside>
-
-        <section class="results-column" id="optimizerResults">
-          <div class="card results-header-card">
-            <div class="results-summary-row">
-              <div>
-                <h2 id="resultsHeading">Best builds</h2>
-                <p id="resultsMeta" class="muted" role="status">Calculating…</p>
-              </div>
-              <div class="stat-legend">
-                <span class="tag tag-att">Att</span>
-                <span class="tag tag-def">Def</span>
-                <span class="tag tag-arm">Arm</span>
-                <span class="tag tag-dam">Dam</span>
-                <span class="tag tag-hp">HP</span>
-              </div>
-            </div>
-          </div>
-          <details class="card" open>
-            <summary><strong>Strongest opponents for these rules</strong></summary>
-            <p id="metaNote" class="muted">Calculating…</p>
-            <div class="table-wrapper meta-table">
-              <table class="data-table">
-                <thead><tr><th>Opponent</th><th title="How often a perfect player would pick this build">Share</th><th>Sets</th><th>Att</th><th>Def</th><th>Arm</th><th>Dam</th><th>HP</th><th></th></tr></thead>
-                <tbody id="metaTableBody"></tbody>
-              </table>
-            </div>
-          </details>
-          <div id="optimizerResultsContainer" class="results-list"></div>
-        </section>
-      </div>
+        </details>
+        <div id="optimizerResultsContainer" class="results-list"></div>
+      </section>
     </section>
 
     <!-- BUILD MY OWN -->
@@ -190,6 +198,7 @@
         <div class="stat-grid">
           <label class="field"><span>Max equip level</span><input type="number" id="builderLevel" min="1" max="10000" placeholder="e.g. 500" /></label>
           <label class="field only-arena"><span>Opponents' Hell Forge</span><select id="builderOpponentForge"><option>0</option><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option></select></label>
+          <label class="field only-arena"><span>Epics allowed</span><select id="builderEpics"><option value="yes" selected>Yes</option><option value="no">No</option></select></label>
         </div>
         <div class="button-group builder-actions">
           <button id="builderAddSet" class="btn btn-primary">Browse sets by level or stat…</button>
@@ -257,7 +266,7 @@
         <div class="card-header-flex">
           <div>
             <h2>1v1 Fight Simulator</h2>
-            <p class="muted">Base Stats = 1, Base HP = 10, +1% to +5% combat-start Attack/Damage variance (rounded DOWN), Turn 11+ Fatigue (-10% Def &amp; Arm only, rounded DOWN), 2% Rule when Atk &le; Def, min 1 damage, Highest-Damage Double-KO tiebreaker.</p>
+            <p class="muted">Base Stats = 1, Base HP = 10, +1% to +5% combat-start Attack/Damage variance (rounded DOWN), Turn 11+ Fatigue (-10% Def &amp; Arm only, rounded DOWN), 2% Rule when Atk &lt; Def (with moves: Atk &le; Def), min 1 damage, Highest-Damage Double-KO tiebreaker.</p>
           </div>
         </div>
         <div class="sim-controls-grid">
@@ -326,7 +335,7 @@
         </div>
 
         <div class="rules-strip">
-          <span><strong>Active Combat Rules:</strong> Base Stats 1 | Base HP <input type="number" id="tourneyBaseHpInput" class="inline-mini-input" value="10" min="1" max="10000" /> | Fatigue <input type="number" id="tourneyFatiguePctInput" class="inline-mini-input" value="10" min="0" max="50" />% (Def &amp; Arm only, Turn 11, 21...91) | Variance +1% to +5% (Att/Dam) | 2% Rule (Atk &le; Def) | Floor Rounding</span>
+          <span><strong>Active Combat Rules:</strong> Base Stats 1 | Base HP <input type="number" id="tourneyBaseHpInput" class="inline-mini-input" value="10" min="1" max="10000" /> | Fatigue <input type="number" id="tourneyFatiguePctInput" class="inline-mini-input" value="10" min="0" max="50" />% (Def &amp; Arm only, Turn 11, 21...91) | Variance +1% to +5% (Att/Dam) | 2% Rule (Atk &lt; Def; with moves Atk &le; Def) | Floor Rounding</span>
         </div>
 
         <div class="auto-tourney-bar">
@@ -448,7 +457,7 @@
 
       <div id="pairwiseCardSection" class="card hidden">
         <h2>Pairwise 1v1 Win-Rate Matrix (Row beats Column %)</h2>
-        <p class="muted" style="margin-bottom:12px;">Exact v11 rules: Base Stats 1, Base HP 10, +1–5% Att/Dam variance (floor), Turn 11+ Def/Arm Fatigue (floor), 2% rule (Atk &le; Def), min 1 dmg, Highest-Damage Double-KO tiebreaker.</p>
+        <p class="muted" style="margin-bottom:12px;">Exact v11 rules: Base Stats 1, Base HP 10, +1–5% Att/Dam variance (floor), Turn 11+ Def/Arm Fatigue (floor), 2% rule (Atk &lt; Def; with moves Atk &le; Def), min 1 dmg, Highest-Damage Double-KO tiebreaker.</p>
         <div class="table-wrapper" id="pairwiseMatrixContainer"></div>
       </div>
     </section>

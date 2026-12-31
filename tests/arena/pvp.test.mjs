@@ -80,10 +80,11 @@ test('odds: the stronger side wins, an unbreakable defender is a failed attack, 
 });
 
 test('enhancements work as often as players measured, and a critical hit ignores defense', () => {
-  const foe = fighter(stats(1, 9000, 0, 1, 900)); // only a critical hit gets through, and one kills
+  const foe = fighter(stats(1, 9000, 0, 1, 900)); // only a critical hit or the 2% that always hits gets through, and one kills
   const { win } = odds(fighter(stats(100, 100, 0, 1000, 100), {}, [0, 100]), foe, 20000);
-  assert.ok(Math.abs(win - (1 - 0.98 ** 50)) < 0.02, String(win));
-  assert.equal(odds(fighter(stats(100, 100, 0, 1000, 100)), foe, 100).win, 0);
+  assert.ok(Math.abs(win - (1 - 0.98 ** 100)) < 0.02, String(win));
+  const lucky = odds(fighter(stats(100, 100, 0, 1000, 100)), foe, 20000).win;
+  assert.ok(Math.abs(lucky - (1 - 0.98 ** 50)) < 0.02, String(lucky));
   assert.equal(Math.round(fighter(stats(1000, 0, 0, 0, 0), {}, [0, 0, 0, 0, 0, 0, 50]).enh.duelist * 1000), 50);
   assert.equal(fighter(stats(1, 1, 1, 1, 1), { 'Side Step': 100 }, [0, 0, 150]).enh.dodge.toFixed(3), '0.048');
 });
@@ -92,7 +93,7 @@ test('buffs that build up during the fight only help the player who starts it', 
   const [low, armored] = [stats(3000, 9000, 9000, 1000, 100), stats(1, 1, 2000, 1, 900)]; // armor eats every hit
   assert.deepEqual(odds(fighter(low), fighter(armored), 100), { win: 0, none: 1 });
   assert.equal(odds(fighter(low, { Bloodlust: 175 }), fighter(armored), 100).win, 1);
-  const guarded = stats(1, 6000, 1, 1, 900); // defense stops every hit
+  const guarded = stats(1, 6000, 1, 1, 9000); // defense stops all but 2% of the hits, too few to win
   assert.deepEqual(odds(fighter(low), fighter(guarded), 100), { win: 0, none: 1 });
   assert.equal(odds(fighter(low, { 'Wear Down': 175 }), fighter(guarded), 100).win, 1);
   assert.equal(odds(fighter(armored), fighter(low, { Bloodlust: 175, 'Wear Down': 175 }), 100).none, odds(fighter(armored), fighter(low), 100).none);
@@ -112,7 +113,7 @@ test('buffs of the fight: thorns, a second life, and buffs that take buffs away'
 test('hardest to beat: the defender whose best counter wins least', async () => {
   const side = (profile) => ({ fighter: fighter(profile), total: pick(profile).reduce((a, b) => a + b) });
   const attackers = [side(stats(1500, 500, 100, 900, 100)), side(stats(500, 100, 100, 3000, 100))];
-  const wall = side(stats(10, 3000, 100, 10, 100));
+  const wall = side(stats(10, 3000, 9000, 10, 100));
   const { defender, win } = await hardestToBeat(attackers, [side(stats(5000, 100, 100, 5000, 100)), wall], { progress() {}, async breathe() {} });
   assert.deepEqual([defender, win], [wall, 0]);
 });

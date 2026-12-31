@@ -7,6 +7,7 @@
  */
 (function initArenaEngine(root) {
   const STATS = ['att', 'def', 'arm', 'dam', 'hp'];
+  const STAT_NAMES = { att: 'Attack', def: 'Defense', arm: 'Armor', dam: 'Damage' };
 
   const HELL_FORGE_TIERS = {
     0: { pct: 0, minPoints: 0 },
@@ -120,9 +121,9 @@
       if (usesMoves) {
         playMovesTurn(a, b, turn);
       } else {
-        // 2% rule: Attack above Defense always hits, otherwise 2%
-        if (a.att > b.def || Math.random() < 0.02) a.dealt += hit(a, b);
-        if (b.att > a.def || Math.random() < 0.02) b.dealt += hit(b, a);
+        // 2% rule: Attack at or above Defense always hits, otherwise 2%. With moves it must be above (owner, 2026-12-31)
+        if (a.att >= b.def || Math.random() < 0.02) a.dealt += hit(a, b);
+        if (b.att >= a.def || Math.random() < 0.02) b.dealt += hit(b, a);
       }
       if (a.hp <= 0 || b.hp <= 0) break;
     }
@@ -417,12 +418,15 @@
     return kept;
   }
 
+  /** The lowest level worth generating when none is chosen. Low levels have too little gear to leave any out; above, old gear only costs time. */
+  const defaultMinLevel = (maxLevel) => (maxLevel <= 300 ? 1 : Math.floor(maxLevel * 0.8));
+
   /**
    * Combines pieces ({ mask, totals, ref }) into complete builds. Near-duplicates (within 1% of the largest
    * stat total) are merged, which keeps this fast enough to rerun whenever a rule changes.
-   * `singles` are pieces of one slot each: any build with an open slot also appears with the best of them as its +1.
+   * A piece is a whole set or a single item: epics belong to no set, and the best builds often wear several.
    */
-  async function enumerateBuilds(pieces, fullOnly, job, singles = []) {
+  async function enumerateBuilds(pieces, fullOnly, job) {
     const totalOf = (t) => t.att + t.def + t.arm + t.dam + t.hp;
     const byMask = new Map();
     for (const p of pieces) {
@@ -437,7 +441,6 @@
     // each combination appears once.
     const best = Array.from({ length: 512 }, () => []);
     best[0].push({ mask: 0, totals: { att: 0, def: 0, arm: 0, dam: 0, hp: 0 }, total: 0, refs: [] });
-    let slack = 0;
     for (let mask = 1; mask < 512; mask++) {
       const lowestSlot = mask & -mask;
       const combined = [];
@@ -456,22 +459,10 @@
           }
         }
       }
-      slack = combined.reduce((max, b) => Math.max(max, b.total), 0) * 0.01;
+      const slack = combined.reduce((max, b) => Math.max(max, b.total), 0) * 0.01;
       best[mask] = await dropDominated(combined, slack, breathe);
     }
-    const builds = fullOnly ? best[511] : best.slice(1).flat();
-    for (let slot = 1; slot < 512; slot <<= 1) {
-      const list = await dropDominated(singles.filter((p) => p.mask === slot).map((p) => ({ ...p, total: totalOf(p.totals) })), 0, breathe);
-      const plusOne = [];
-      for (const base of best[511 ^ slot]) {
-        for (const piece of list) {
-          const totals = Object.fromEntries(STATS.map((s) => [s, base.totals[s] + piece.totals[s]]));
-          plusOne.push({ mask: 511, totals, total: base.total + piece.total, refs: [...base.refs, piece.ref] });
-        }
-      }
-      builds.push(...await dropDominated(plusOne, slack, breathe));
-    }
-    return dropDominated(builds, slack, breathe);
+    return fullOnly ? best[511] : dropDominated(best.slice(1).flat(), best[511].reduce((max, b) => Math.max(max, b.total), 0) * 0.01, breathe);
   }
 
   /** Runs score(build) for every build and returns the best ones, sorted. */
@@ -552,11 +543,52 @@
     return pickBest(tuned, count, (b) => winRateAgainst(b, opponents, 150, arena), job);
   }
 
+  /** The stats that make up at least a fifth of a build, in the order of STATS: what kind of build it is. */
+  const mainStats = (totals) => STATS.filter((s) => totals[s] * 5 >= STATS.reduce((sum, k) => sum + totals[k], 0));
+
+  // The kinds players mostly bring (owner, 2026-12-31). With moves, an attack above the enemy's Defense is needed to hit, so one more kind has some.
+  const MAIN_KINDS = ['arm+dam', 'def+dam', 'def+arm+dam'];
+  const MOVES_KIND = 'att+def+dam';
+  const kindOf = ({ totals }) => mainStats(totals).join('+');
+
+  const MAX_OPPONENTS = 12;
+
+  /** How much beating the opponent at each place counts: #1 twice as much as #2 and twelve times #12. */
+  const weightAt = (place) => 1 / (place + 1);
+
+  /**
+   * Builds strongest first, where beating a strong one counts more than beating many weak ones. Who is strong depends on
+   * the ranking itself, so it is worked out again and again, each time against the average of the rankings before.
+   * matrix[i][j] = how often i beats j.
+   */
+  function rankByStrength(matrix) {
+    const weights = matrix.map(() => 1);
+    let ranked = [];
+    for (let round = 1; round <= 200; round++) {
+      const scores = matrix.map((row) => row.reduce((sum, p, j) => sum + p * weights[j], 0));
+      ranked = matrix.map((_, i) => i).sort((a, b) => scores[b] - scores[a]);
+      ranked.forEach((i, place) => { weights[i] += (weightAt(place) - weights[i]) / (round + 1); });
+    }
+    return ranked;
+  }
+
+  /** The opponents to beat, from builds ranked strongest first: near-copies count once, and the best of each main kind is always there. */
+  function weighOpponents(ranked, kinds) {
+    const alike = (a, b) => STATS.every((s) => Math.abs(a.totals[s] - b.totals[s]) <= 0.03 * STATS.reduce((sum, k) => sum + a.totals[k], 0));
+    const distinct = ranked.filter((b, i) => !ranked.slice(0, i).some((better) => alike(better, b)));
+    const needed = new Set(kinds.map((kind) => distinct.find((b) => kindOf(b) === kind)).filter(Boolean));
+    let free = MAX_OPPONENTS - needed.size;
+    const chosen = distinct.filter((b) => needed.has(b) || free-- > 0);
+    const total = chosen.reduce((sum, _, i) => sum + weightAt(i), 0);
+    return chosen.map((setup, i) => ({ setup, share: weightAt(i) / total }));
+  }
+
   /**
    * Works out the strongest opponents for these rules: start with a few builds, find what beats them, add it,
-   * and rebalance until nothing clearly beats the mix. With moves, every opponent's order is shuffled each fight:
+   * and rebalance until nothing clearly beats the mix. Then the best of each main kind joins, and all are ranked.
+   * With moves, every opponent's order is shuffled each fight:
    * a fixed order can always be countered by someone who knows it, which no one does in a real tournament.
-   * Returns [{ setup, share }] plus the best counter's win rate.
+   * Returns [{ setup, share }], strongest first, where share is how much beating it counts.
    */
   async function solveMeta(builds, allowedMoves, arena, job, budgetMs) {
     const deadline = Date.now() + budgetMs;
@@ -577,7 +609,6 @@
     }
 
     let opponents = [];
-    let bestCounter = 1;
     for (let round = 1; round <= 40; round++) {
       const shares = computeNashEquilibrium1v1(matrix, 1500);
       const main = pool.map((setup, i) => ({ setup, share: shares[i] })).filter((o) => o.share >= 0.01);
@@ -589,16 +620,22 @@
       if (Date.now() > deadline) break;
 
       const counters = await findBestBuilds(builds, opponents, allowedMoves, arena, allowedMoves ? 5 : 4, 80, job);
-      bestCounter = counters[0].score;
-      if (bestCounter < 0.52) break;
+      if (counters[0].score < 0.52) break;
       counters.filter((c) => c.score > 0.505).forEach((c) => add(c.build));
     }
-    return { opponents, bestCounter };
+
+    const kinds = allowedMoves ? [...MAIN_KINDS, MOVES_KIND] : MAIN_KINDS;
+    for (const kind of kinds) {
+      job.progress(`Finding the strongest ${kind.split('+').map((s) => STAT_NAMES[s]).join(' + ')} opponents`);
+      const own = builds.filter((b) => kindOf(b) === kind);
+      if (own.length > 0) (await findBestBuilds(own, opponents, allowedMoves, arena, allowedMoves ? 1 : 3, 80, job)).forEach(({ build }) => add(build));
+    }
+    return weighOpponents(rankByStrength(matrix).map((i) => pool[i]), kinds);
   }
 
   const api = {
     STATS, MOVE, clampNumber, forgeItem, calculateEffectiveSetStats, completeSets, simulateSingleFight, resolveMove, createFighter, computeWinRate, winRateAgainst,
-    computeNashEquilibrium1v1, enumerateBuilds, isMoveAllowed, dropDominated, pickBest, findBestBuilds, solveMeta,
+    computeNashEquilibrium1v1, defaultMinLevel, enumerateBuilds, mainStats, rankByStrength, weighOpponents, isMoveAllowed, dropDominated, pickBest, findBestBuilds, solveMeta,
   };
   root.ArenaEngine = api;
 })(typeof window === 'undefined' ? globalThis : window);

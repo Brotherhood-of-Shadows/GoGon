@@ -10,10 +10,11 @@ const { between, el, table } = window.Site;
 const BUILDER_KEY = `gogon_arena_builder_${ARENA}`;
 const levelInput = document.getElementById('builderLevel');
 const forgeInput = document.getElementById('builderOpponentForge');
+const epicsInput = document.getElementById('builderEpics');
 export const equipped = new Map(); // slot -> { item, forge }
 let builderMoves = WITH_MOVES ? new Array(10).fill(MOVE.BASIC) : null;
 let compareId = ''; // id of the saved setup it is compared with
-let meta = null; // { maxLevel, hellForgeLevel, opponents }
+let meta = null; // { maxLevel, hellForgeLevel, epics, opponents }
 let problem = '';
 let latestRun = 0;
 
@@ -83,21 +84,22 @@ function openSetPicker() {
 }
 
 /** The equipped items as a setup, with its win chances once the opponents for these rules are known; null when empty. */
-export function builtSetup({ maxLevel, hellForgeLevel }) {
+export function builtSetup(rules) {
+  const { maxLevel, hellForgeLevel } = rules;
   const worn = [...equipped.values()].map(({ item }) => item);
   const sets = completeSets(dataset.sets, new Set(worn.filter((it) => itemsById.has(it.id)).map((it) => itemsById.get(it.id).id)));
   const inSet = new Set(sets.flatMap((s) => s.slots));
-  const setup = normalizeSetup({ name: 'My build', sets, moves: builderMoves, rulesSnapshot: { maxLevel, hellForgeLevel },
+  const setup = normalizeSetup({ name: 'My build', sets, moves: builderMoves, rulesSnapshot: { maxLevel: maxLevel ?? Math.max(1, ...worn.map((it) => it.level)), hellForgeLevel },
     forgeBySlot: Object.fromEntries([...equipped].filter(([, { item }]) => itemsById.has(item.id)).map(([slot, { forge }]) => [slot, forge])),
     customItemsBySlot: Object.fromEntries([...equipped].filter(([slot]) => !inSet.has(slot)).map(([slot, { item }]) => [slot, item])) });
-  const opponents = opponentsFor({ maxLevel, hellForgeLevel });
+  const opponents = opponentsFor(rules);
   return setup && opponents && worn.every((it) => it.level <= maxLevel) ? { ...setup, matchups: computeMatchups(setup, opponents, GAME_ARENA) } : setup;
 }
 
 /** The strongest opponents, or null while they are not worked out for these rules. */
-const opponentsFor = ({ maxLevel, hellForgeLevel }) => (meta?.maxLevel === maxLevel && meta.hellForgeLevel === hellForgeLevel ? meta.opponents : null);
+const opponentsFor = ({ maxLevel, hellForgeLevel, epics }) => (meta?.maxLevel === maxLevel && meta.hellForgeLevel === hellForgeLevel && meta.epics === epics ? meta.opponents : null);
 
-const builderRules = () => ({ maxLevel: clampNumber(levelInput.value, 1, 10000, null), hellForgeLevel: Number(forgeInput.value) });
+const builderRules = () => ({ maxLevel: clampNumber(levelInput.value, 1, 10000, null), hellForgeLevel: Number(forgeInput.value), epics: epicsInput.value === 'yes' });
 
 /** Works out this tab's own strongest opponents, once the tab is open. */
 async function refreshOpponents() {
@@ -150,7 +152,7 @@ export function renderBuilder() {
   document.getElementById('builderView').innerHTML = `
     <div class="setup-card-top">
       <strong role="status">${escapeHtml(status)}</strong>
-      ${setup && (setup.matchups || IS_PVP) ? '<button class="btn btn-primary btn-sm" data-builder-save>Save Setup</button>' : ''}
+      ${setup ? '<button class="btn btn-primary btn-sm" data-builder-save>Save Setup</button>' : ''}
     </div>
     ${setup?.matchups ? renderMatchups(setup) : ''}
     ${renderMoveEditor({ moves: builderMoves }, 0)}
@@ -242,6 +244,7 @@ builderView.addEventListener('click', (e) => {
 
 levelInput.addEventListener('input', rulesChanged);
 forgeInput.addEventListener('input', rulesChanged);
+epicsInput.addEventListener('input', rulesChanged);
 function rulesChanged() {
   latestRun++;
   renderBuilder();
@@ -251,7 +254,7 @@ function rulesChanged() {
 document.querySelector('[data-tab="builderTab"]').addEventListener('click', refreshOpponents);
 document.addEventListener('savedsetups', renderBuilder);
 
-keepFields(`${BUILDER_KEY}_rules`, ['builderLevel', 'builderOpponentForge']);
+keepFields(`${BUILDER_KEY}_rules`, ['builderLevel', 'builderOpponentForge', 'builderEpics']);
 const { worn = [], moves } = settings.load(BUILDER_KEY);
 for (const [slot, { item, forge }] of worn) {
   const known = normalizeItem(item);

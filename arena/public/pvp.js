@@ -269,7 +269,7 @@
     if ((from.stunned && Math.random() < 0.5) || chance(to.enh.dodge)) return;
     const critical = chance(from.enh.critical); // it ignores attack and defense
     const att = from.att * (1 + from.side.avenger * Math.min(5, from.hits));
-    if (!critical && att * roll() <= less(to.def, to.side.worn * (round - 1))) return;
+    if (!critical && att * roll() < less(to.def, to.side.worn * (round - 1)) && Math.random() >= 0.02) return; // attack at or above defense hits, below it 2% still do (owner)
     const armor = to.arm * (1 + to.side.stalwart * Math.min(5, to.hits)) * (chance(to.enh.reinforced) ? 1.25 : 1) * (chance(from.enh.pierce) ? 0.5 : 1);
     let damage = (from.dam * (1 + from.side.bloodlust * (round - 1)) * roll() + from.stored - armor) * (critical ? 2 : 1) * (1 + from.extra[0] * Math.random() + from.extra[1] * Math.random())
       * (chance(to.enh.nullify) ? 0.8 : 1) * (chance(to.side.absorb) ? 0.75 : 1);

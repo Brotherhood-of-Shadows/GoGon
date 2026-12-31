@@ -5,7 +5,7 @@
  */
 export const { rarityClass, settings } = window.Site;
 export const { STATS, clampNumber, forgeItem, calculateEffectiveSetStats, computeWinRate } = window.ArenaEngine;
-const { enumerateBuilds, isMoveAllowed, solveMeta } = window.ArenaEngine;
+const { defaultMinLevel, enumerateBuilds, mainStats, isMoveAllowed, solveMeta } = window.ArenaEngine;
 const PVP = window.PvpEngine;
 
 // index.html is three pages: No Moves (none), With Moves (moves) and fights between players outside the arena (pvp). mode.js reads which from the address
@@ -18,7 +18,7 @@ export const GAME_ARENA = { baseHp: 10, fatiguePct: 10 };
 export const MAX_FORGE = 5;
 export const STAT_LABELS = { att: 'Att', def: 'Def', arm: 'Arm', dam: 'Dam', hp: 'HP' };
 export const CANCELLED = new Error('A newer calculation replaced this one');
-const RESULTS_KEY = `fallensword_arena_results_v2_${ARENA}`; // raise the version when engine.js calculates differently
+const RESULTS_KEY = `fallensword_arena_results_v4_${ARENA}`; // raise the version when engine.js calculates differently
 const MATCHUP_TRIALS = 300;
 
 export const dataset = await api('GET', 'catalog').catch((error) => {
@@ -254,15 +254,15 @@ export function sumSetupStats(setsList, hellForgeLevel, customItemsBySlot, forge
   return totals;
 }
 
-/** Opponents can use any set, so your own filters (rarity, skipped sets, +1 items) don't apply to them. */
+/** Opponents can use any gear of the rules' levels: your own filters (rarity, skipped sets, single items) don't apply to them, except that nobody wears epics when rules.epics is false. */
 export async function loadMeta(rules, arena, job) {
-  const key = JSON.stringify([catalogHash, rules.maxLevel, rules.hellForgeLevel, arena]);
+  const key = JSON.stringify([catalogHash, rules.maxLevel, minLevelOf(rules), rules.epics !== false, rules.hellForgeLevel, arena]);
   if (!recall(key)) {
     job.progress('Combining sets into builds');
     const builds = await loadBuilds(rules, null, job);
-    if (builds.length === 0) throw new Error('no sets exist at this level');
-    const { opponents, bestCounter } = await solveMeta(builds, WITH_MOVES ? dataset.moves.map((m) => m.id) : null, arena, job, WITH_MOVES ? 30000 : 12000);
-    remember(key, { id: Date.now(), bestCounter, opponents: opponents.map(({ setup, share }) => ({ share, setup: setupData(toResult(setup, rules)) })) });
+    if (builds.length === 0) throw new Error('no gear exists at these levels');
+    const opponents = await solveMeta(builds, WITH_MOVES ? dataset.moves.map((m) => m.id) : null, arena, job, WITH_MOVES ? 30000 : 12000);
+    remember(key, { id: Date.now(), opponents: opponents.map(({ setup, share }) => ({ share, setup: setupData(toResult(setup, rules)) })) });
   }
   const stored = recall(key);
   return {
@@ -274,28 +274,32 @@ export async function loadMeta(rules, arena, job) {
   };
 }
 
+const minLevelOf = (rules) => rules.minLevel ?? defaultMinLevel(rules.maxLevel);
+
 /** `buffs` ({ buff: level }) is for PvP: they raise single items before the best are chosen. */
 export async function loadBuilds(rules, filters, job, buffs = null) {
   const worn = (item, forged) => (buffs ? { ...forged, ...PVP.pieceStats(item, forged, buffs) } : forged);
   const setTotals = (s) => s.pieces.reduce((sum, piece) => { const got = worn(piece, forgeItem(piece, rules.hellForgeLevel)); for (const stat of STATS) sum[stat] += got[stat]; return sum; }, { ...s.bonus });
   const skipped = new Set((filters?.excludeNames || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean));
-  const sets = dataset.sets.filter((s) => s.level <= rules.maxLevel
-    && (!filters || (s.level >= filters.minLevel && filters.allowedRarities.has(s.rarity) && !skipped.has(s.name.toLowerCase()))));
-  // Opponents always get the best +1; you can also leave the slot open
+  const inRules = ({ level, rarity }) => level <= rules.maxLevel && level >= minLevelOf(rules) && (rules.epics !== false || rarity !== 'Epic');
+  const sets = dataset.sets.filter((s) => inRules(s)
+    && (!filters || (filters.allowedRarities.has(s.rarity) && !skipped.has(s.name.toLowerCase()))));
+  // Opponents always wear the best single items too; you can also use whole sets only
   const plusOne = filters?.plusOne ?? 'auto';
   const skippedPieces = new Set(dataset.sets.filter((s) => skipped.has(s.name.toLowerCase())).flatMap((s) => s.pieces));
-  const singles = plusOne !== 'auto' ? [] : dataset.items.filter((it) => it.level <= rules.maxLevel
+  const singles = plusOne !== 'auto' ? [] : dataset.items.filter((it) => inRules(it)
     && (!filters || (filters.allowedRarities.has(it.rarity) && !skipped.has(it.name.toLowerCase()) && !skippedPieces.has(it))));
   const fullOnly = Boolean(filters?.requireFullNineSlots);
   const key = JSON.stringify([sets.map((s) => s.id), singles.map((it) => it.id), fullOnly, rules.hellForgeLevel, buffs]);
   if (!buildsCache.has(key)) {
     const pieces = [
       ...sets.map((s) => ({ mask: s.mask, totals: setTotals(s), ref: { set: s } })),
+      ...singles.map((it) => {
+        const item = worn(it, plusOneStats({ id: `catalog_${it.id}` }, rules.hellForgeLevel));
+        return { mask: 1 << dataset.slots.indexOf(it.slot), totals: item, ref: { item } };
+      }),
     ];
-    const builds = await enumerateBuilds(pieces, fullOnly, job, singles.map((it) => {
-      const item = worn(it, plusOneStats({ id: `catalog_${it.id}` }, rules.hellForgeLevel));
-      return { mask: 1 << dataset.slots.indexOf(it.slot), totals: item, ref: { item } };
-    }));
+    const builds = await enumerateBuilds(pieces, fullOnly, job);
     if (buildsCache.size >= 6) buildsCache.delete(buildsCache.keys().next().value);
     buildsCache.set(key, builds);
   }
@@ -323,7 +327,7 @@ export function toResult(build, rules) {
 
 /** "Def+Dam": the stats that make up at least a fifth of the build, largest first. */
 export function describeStats(totals) {
-  return STATS.filter((s) => totals[s] * 5 >= STATS.reduce((sum, k) => sum + totals[k], 0))
+  return mainStats(totals)
     .sort((a, b) => totals[b] - totals[a]).map((s) => STAT_LABELS[s]).join('+') || 'Mixed';
 }
 
@@ -419,7 +423,7 @@ export function renderMatchups(build) {
     </div>`;
   return `
     <div class="matchups">
-      <div class="muted">Win chance against the ${shown.length} most common strong opponents (numbered as in the Setup Optimizer tab):</div>
+      <div class="muted">Win chance against the ${shown.length} strongest opponents. #1 is the strongest and counts most in the overall win chance:</div>
       ${row('Beats', 'text-ok', shown.filter((m) => m.winPct > 55))}
       ${row('Even with', 'muted', shown.filter((m) => m.winPct >= 45 && m.winPct <= 55))}
       ${row('Loses to', 'text-warn', shown.filter((m) => m.winPct < 45))}

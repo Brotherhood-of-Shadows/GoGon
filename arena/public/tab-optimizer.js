@@ -6,15 +6,8 @@ import {
 } from './arena-core.js';
 
 let latestOptimizerResults = [];
-let currentMeta = null; // { opponents: [{ setup, share, name }], bestCounter }
+let currentMeta = null; // { opponents: [{ setup, share, name }] }
 let latestRun = 0;
-
-function scheduleRecalculate() {
-  clearTimeout(scheduleRecalculate.timerId);
-  latestRun++; // stops a calculation that is already out of date
-  showStatus('Calculating…', true);
-  scheduleRecalculate.timerId = setTimeout(recalculate, 400);
-}
 
 function showStatus(message, busy) {
   const status = document.getElementById('resultsMeta');
@@ -30,14 +23,17 @@ function clearResults(message) {
 }
 
 async function recalculate() {
-  const run = ++latestRun;
+  const run = ++latestRun; // stops a calculation that is already running
+  const section = document.getElementById('optimizerResults');
+  section.hidden = false;
+  section.scrollIntoView({ behavior: 'smooth' });
+  showStatus('Calculating…', true);
   const job = {
     check() { if (run !== latestRun) throw CANCELLED; },
     progress(message) { showStatus(`${message}…`, true); },
   };
   try {
     const rules = readRulesFromForm();
-    if (rules.maxLevel === null) return clearResults('Enter your max equip level to start.');
     const arena = GAME_ARENA;
     const meta = await loadMeta(rules, arena, job);
     const { results, matching } = await loadResults(rules, meta, arena, job);
@@ -46,7 +42,7 @@ async function recalculate() {
     latestOptimizerResults = results;
     const kind = rules.focus.length > 0 ? rules.focus.map((s) => STAT_LABELS[s]).join(' + ') : 'overall';
     document.getElementById('resultsHeading').textContent = `Best ${kind} builds, level ${rules.maxLevel}, ${WITH_MOVES ? 'With Moves arena' : 'No Moves arena'}`;
-    showStatus(`${results.length} shown from ${formatNumber(matching)} matching builds, ranked by win chance against the ${meta.opponents.length} strongest opponents below.${WITH_MOVES ? '' : ' These opponents are the best there are, so about 50% is already excellent.'}`, false);
+    showStatus(`${results.length} shown from ${formatNumber(matching)} matching builds, ranked by win chance against the ${meta.opponents.length} strongest opponents below. Beating #1 counts most.${WITH_MOVES ? '' : ' These opponents are the best there are, so about 50% is already excellent.'}`, false);
     renderMeta();
     renderOptimizerCards();
   } catch (error) {
@@ -106,10 +102,10 @@ function recomputeResult(result) {
 }
 
 function renderMeta() {
-  const { opponents, bestCounter } = currentMeta;
-  document.getElementById('metaNote').textContent = WITH_MOVES
-    ? 'Estimate: there are too many move orders to check them all, so results vary between runs. Opponents play their moves in a random order, because you can\'t know it in advance. Someone with a well-planned order will be tougher than these numbers suggest.'
-    : `Calculated for these rules. If everyone picked from this list in these shares, the best answer found would win ${(bestCounter * 100).toFixed(0)}% of fights (50% means nobody can do better).`;
+  const { opponents } = currentMeta;
+  document.getElementById('metaNote').textContent = `Strongest first, by how they do against each other. The best Armor + Damage, Defense + Damage and Defense + Armor + Damage builds are always included. Your win chance counts #1 twice as much as #2, three times as much as #3, and so on.${WITH_MOVES
+    ? ' Estimate: there are too many move orders to check them all, so results vary between runs. Opponents play their moves in a random order, because you can\'t know it in advance. Someone with a well-planned order will be tougher than these numbers suggest.'
+    : ''}`;
   document.getElementById('metaTableBody').innerHTML = opponents.map(({ setup, share, name }, i) => `
     <tr>
       <td><strong>${escapeHtml(name)}</strong></td>
@@ -141,7 +137,8 @@ function readRulesFromForm() {
 
   return {
     maxLevel: clampNumber(document.getElementById('maxEquipLevelInput').value, 1, 10000, null),
-    minLevel: clampNumber(document.getElementById('minEquipLevelInput').value, 1, 10000, 1),
+    minLevel: clampNumber(document.getElementById('minLevelInput').value, 1, 10000, undefined),
+    epics: allowedRarities.has('Epic'),
     style: WITH_MOVES ? 'any' : document.getElementById('styleSelect').value,
     focus: Array.from(document.querySelectorAll('#focusStatsGroup input:checked'), (cb) => cb.value),
     blockedMoves: new Set(Array.from(document.querySelectorAll('#ownedMovesGroup input:not(:checked)'), (cb) => cb.value)),
@@ -166,7 +163,7 @@ function renderOptimizerCards() {
     const openBadgeHtml = res.openSlots.length === 1
       ? `<span class="bis-badge">BiS +1 (Available Slot: ${escapeHtml(res.openSlots[0])})</span>`
       : (res.openSlots.length > 1
-          ? `<span class="bis-badge">Open Slots: ${escapeHtml(res.openSlots.join(', '))}</span>`
+          ? `<span class="bis-badge">${Object.keys(res.customItemsBySlot).length > 0 ? 'Single items' : 'Open Slots'}: ${escapeHtml(res.openSlots.join(', '))}</span>`
           : '<span class="muted" style="margin-left:8px;">9/9 Full</span>');
 
     // Inline customization block showing ONLY the available open slot(s)
@@ -195,7 +192,7 @@ function renderOptimizerCards() {
       inlineCustomizerHtml = `
         <div class="inline-plus-one-panel">
           <div class="inline-plus-one-header">
-            <span class="inline-plus-one-title">+1 item: ${escapeHtml(res.openSlots.join(', '))}</span>
+            <span class="inline-plus-one-title">Single items: ${escapeHtml(res.openSlots.join(', '))}</span>
             <span class="muted" style="font-size:0.76rem;">Choose any item up to level ${res.rulesSnapshot.maxLevel}, or type its final stats and press Apply</span>
           </div>
           ${slotRows}
@@ -229,9 +226,33 @@ function renderOptimizerCards() {
 }
 
 // --- Events ---
-// Any rule change recalculates everything that depends on it
 const controls = document.getElementById('optimizerControls');
-controls.addEventListener('input', scheduleRecalculate);
+controls.addEventListener('submit', (e) => { e.preventDefault(); recalculate(); });
+
+// Names to skip, kept as one comma-separated text and shown as chips
+const skippedInput = document.getElementById('excludeSetsInput');
+const skipEntry = document.getElementById('skipEntry');
+const skippedNames = () => skippedInput.value.split(',').map((name) => name.trim()).filter(Boolean);
+function setSkipped(names) {
+  skippedInput.value = [...new Set(names)].join(', ');
+  skippedInput.dispatchEvent(new Event('input')); // kept by keepFields
+  drawSkipped();
+}
+function drawSkipped() {
+  document.getElementById('skipChips').replaceChildren(...skippedNames().map((name) => window.Site.el('button',
+    { type: 'button', 'aria-label': `Stop skipping ${name}`, onclick: () => setSkipped(skippedNames().filter((other) => other !== name)) }, `${name} ×`)));
+}
+function addSkipped() {
+  setSkipped([...skippedNames(), ...skipEntry.value.split(',').map((name) => name.trim()).filter(Boolean)]);
+  skipEntry.value = '';
+}
+skipEntry.addEventListener('input', () => { if (skipEntry.value.includes(',')) addSkipped(); });
+skipEntry.addEventListener('change', addSkipped);
+skipEntry.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addSkipped(); } }); // Enter would start the search
+controls.addEventListener('reset', () => setTimeout(() => { // the fields are reset after this event
+  setSkipped([]);
+  document.getElementById('maxEquipLevelInput').dispatchEvent(new Event('input')); // keepFields stores the defaults
+}));
 document.getElementById('metaTableBody').addEventListener('click', (e) => {
   const btn = e.target.closest('.save-meta-btn');
   if (btn) attempt(() => saveMetaOpponents([Number(btn.dataset.metaIndex)]));
@@ -331,7 +352,5 @@ resultsContainer.addEventListener('click', (e) => {
 
 document.getElementById('ownedMovesGroup').innerHTML = dataset.moves.filter((m) => m.id !== window.ArenaEngine.MOVE.BASIC).map((m) =>
   `<label class="checkbox-label" title="${escapeHtml(m.baseDescription)}"><input type="checkbox" value="${escapeHtml(m.id)}" checked /> ${escapeHtml(m.name)}</label>`).join('');
-keepFields('gogon_arena_optimizer', ['minEquipLevelInput', 'maxEquipLevelInput', 'hellForgeSelect', 'excludeSetsInput']);
-const skippedInput = document.getElementById('excludeSetsInput');
-if (skippedInput.value) skippedInput.closest('details').open = true; // an active skip must be visible to be removed
-recalculate();
+keepFields('gogon_arena_optimizer', ['minLevelInput', 'maxEquipLevelInput', 'hellForgeSelect', 'excludeSetsInput']);
+drawSkipped();

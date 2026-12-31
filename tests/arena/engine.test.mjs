@@ -31,11 +31,39 @@ test('a set counts as worn only with every piece on', () => {
   assert.deepEqual(E.completeSets(sets, new Set([1, 2, 3])).map((s) => s.name), ['whole']);
 });
 
-test('an open slot is filled with the best single item for it', async () => {
+test('single items fill open slots, and replace sets when several are better', async () => {
   const set = { mask: 510, totals: stats(10, 10, 10, 10, 10), ref: 'set' };
   const single = (ref, mask, totals) => ({ mask, totals, ref });
-  const builds = await E.enumerateBuilds([set], true, job, [single('weak', 1, stats(1)), single('strong', 1, stats(5)), single('wrong slot', 2, stats(99))]);
+  const builds = await E.enumerateBuilds([set, single('weak', 1, stats(1)), single('strong', 1, stats(5)), single('wrong slot', 2, stats(99))], true, job);
   assert.deepEqual(builds.map((b) => [b.refs, b.totals.att]), [[['set', 'strong'], 15]]);
+  const epics = Array.from({ length: 9 }, (_, i) => single(`epic ${i}`, 1 << i, stats(20, 20, 20, 20, 20)));
+  const [best, ...rest] = await E.enumerateBuilds([set, ...epics], true, job);
+  assert.deepEqual([best.totals, rest.length], [stats(180, 180, 180, 180, 180), 0]);
+  assert.deepEqual([100, 300, 5500].map(E.defaultMinLevel), [1, 1, 4400]);
+});
+
+test('beating the best counts more than beating many', () => {
+  // 0 beats the three best (1, 2, 3) and loses to the five weak ones, which lose to those three
+  const beats = (i, j) => (i === j ? 0.5 : i === 0 ? Number(j <= 3) : j === 0 ? Number(i > 3) : i > 3 && j > 3 ? 0.5 : Number(i < j));
+  const ranked = E.rankByStrength(Array.from({ length: 9 }, (_, i) => Array.from({ length: 9 }, (_, j) => beats(i, j))));
+  assert.deepEqual(ranked.slice(0, 4).sort(), [0, 1, 2, 3]);
+  assert.ok(ranked.indexOf(0) <= 1, String(ranked));
+  const build = (...list) => ({ totals: stats(...list) });
+  const many = Array.from({ length: 14 }, (_, i) => build(1000 + i * 500, 0, 0, 0, 0));
+  const weak = build(0, 0, 100, 100, 0);
+  const opponents = E.weighOpponents([many[0], build(1001, 0, 0, 0, 0), ...many.slice(1), weak], ['arm+dam', 'def+dam']);
+  assert.equal(opponents.length, 12);
+  assert.equal(opponents.at(-1).setup, weak); // the best Armor + Damage build is always there
+  assert.equal(opponents[1].setup, many[1]); // a near-copy of #1 is left out
+  assert.ok(Math.abs(opponents[0].share / opponents[1].share - 2) < 1e-9);
+  assert.ok(opponents.slice(0, 3).reduce((sum, o) => sum + o.share, 0) > 0.5);
+});
+
+test('attack equal to defense hits, but not with moves', () => {
+  const [even, wall] = [fighter(0, 0, 0, 100, 0), fighter(0, 0, 0, 0, 0)];
+  assert.equal(withRolls(() => 0.5, () => E.simulateSingleFight(even, wall)).turns, 1);
+  const basic = new Array(10).fill(M.BASIC);
+  assert.equal(withRolls(() => 0.5, () => E.simulateSingleFight({ ...even, moves: basic }, { ...wall, moves: basic })).turns, 100);
 });
 
 test('combat rules', () => {
