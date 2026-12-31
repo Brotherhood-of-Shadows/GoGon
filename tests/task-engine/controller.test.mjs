@@ -11,6 +11,7 @@ const exportsByFile = {
     'Ladder.js': ['checkLadderReset', 'Ladder'], 'Shoutbox.js': ['checkForShoutbox', 'Shoutbox'],
     'GameUpdates.js': ['checkForUpdatesArchive', 'GameUpdates'], 'Relics.js': ['checkRelics', 'Relics'],
     'GuildConflicts.js': ['checkGuildConflicts', 'GuildConflicts'], 'GuildMessages.js': ['checkGuildMessages', 'GuildMessages'],
+    'ArenaHistory.js': ['checkArenas', 'ArenaHistory'],
 };
 const pendingRun = task => ({ signal } = {}) => new Promise((resolve, reject) => runs.push({ task, resolve, reject, signal }));
 for (const [file, [fn, task]] of Object.entries(exportsByFile)) {
@@ -35,7 +36,7 @@ beforeEach(async () => {
 });
 
 test('CTRL-TASK-003: stable module identifiers, in registry order', () => {
-    assert.deepEqual(engine.listModuleIds(), ['SuperElites', 'BountyBoard', 'Crates', 'Titans', 'Ladder', 'Shoutbox', 'GameUpdates', 'Relics', 'GuildConflicts', 'Groups', 'AutoGearSwap', 'GuildMessages', 'CatalogSync', 'SessionCheck']);
+    assert.deepEqual(engine.listModuleIds(), ['SuperElites', 'BountyBoard', 'Crates', 'Titans', 'Ladder', 'Shoutbox', 'GameUpdates', 'Relics', 'GuildConflicts', 'Groups', 'AutoGearSwap', 'GuildMessages', 'ArenaHistory', 'CatalogSync', 'SessionCheck']);
 });
 
 test('CTRL-TASK-003: persisted preferences override enablement and interval at boot; invalid ones are ignored', (t) => {

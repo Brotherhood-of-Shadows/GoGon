@@ -22,6 +22,7 @@ import { checkRelics } from './app_modules/Relics.js';
 import { checkGuildConflicts } from './app_modules/GuildConflicts.js';
 import { autoJoinAllGroups, checkAndSwapGear } from './app_modules/QoL.js';
 import { checkGuildMessages } from './app_modules/GuildMessages.js';
+import { checkArenas } from './app_modules/ArenaHistory.js';
 import { runCatalogSync } from './catalog/catalogTask.js';
 import { ensureLogin } from './session.mjs';
 
@@ -99,6 +100,13 @@ const tasks = new Map([
     [ 'GuildMessages', {
 		handler: checkGuildMessages,
 		interval: 5 * 60 * 1000,
+		activeOnStart: true,
+		timerId: null,
+	}],
+	// Finished arenas for the Arena History page of the GoGon site (specs/tasks/2026-12-arena-tracker.md)
+	[ 'ArenaHistory', {
+		handler: checkArenas,
+		interval: 10 * 60 * 1000,
 		activeOnStart: true,
 		timerId: null,
 	}],

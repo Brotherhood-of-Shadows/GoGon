@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Arena History** is now its own part of the arena page and fills itself (specs/tasks/2026-12-arena-tracker.md, migration 029). A new `ArenaHistory` module reads the finished standard arenas every 10 minutes and stores every fight, so the site shows the wins and losses of every player, registered or not, by players, moves, Hell Forge, epics and max level. Enter your game player ID there to see your own arenas and your fights turn by turn; the master user can set it for any account. The setup you used can still be chosen per arena, to compare its predicted win chance with the real one. Results are no longer typed in; the ones already recorded are kept.
 - Setup Optimizer: new menu, and nothing is calculated until **Find best builds** is pressed. Names to skip are chips, and **Reset to default** clears the menu.
 - Arena: win chances now count quality, not quantity. Opponents are ranked by strength and beating #1 counts twice as much as #2 and twelve times #12. The best Armor + Damage, Defense + Damage and Defense + Armor + Damage builds are always among them, with moves also Attack + Defense + Damage.
 - Arena without moves and Beat a Player: Attack equal to Defense now hits; with moves it must be above. Beat a Player now also has the 2% chance to hit when Attack is too low.

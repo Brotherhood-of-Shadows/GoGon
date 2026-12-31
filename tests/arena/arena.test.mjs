@@ -42,7 +42,7 @@ test('registration: one account per Discord user, unique logins, no weak passwor
 });
 
 test('without a session only the login page is served', async () => {
-    for (const path of ['/', '/arena', '/chests', '/guide']) {
+    for (const path of ['/', '/arena', '/history', '/chests', '/guide']) {
         const page = await call('GET', path);
         assert.equal(page.status, 200);
         assert.match(page.text, /login\.js/);
@@ -50,7 +50,7 @@ test('without a session only the login page is served', async () => {
     }
     assert.deepEqual([(await call('GET', '/favicon.ico')).status], [200], 'the login page has the icon too');
     for (const path of ['/styles.css', '/crest.webp', '/icons.webp', '/cinzel.woff2']) assert.equal((await call('GET', path)).status, 200, path);
-    for (const path of ['/app.js', '/guide.js', '/api/me', '/api/catalog', '/api/chests', '/api/guide/item', '/api/guide/item/1', '/api/setups', '/api/results', '/api/accounts']) assert.equal((await call('GET', path)).status, 401, path);
+    for (const path of ['/app.js', '/history.js', '/guide.js', '/api/me', '/api/catalog', '/api/chests', '/api/guide/item', '/api/guide/item/1', '/api/setups', '/api/results', '/api/players', '/api/arenas', '/api/arenas/1', '/api/combats/1', '/api/accounts']) assert.equal((await call('GET', path)).status, 401, path);
 });
 
 test('sign in: scoped secure cookie, wrong password and cross-origin refused', async () => {
@@ -68,33 +68,31 @@ test('repeated wrong passwords lock the login, whatever address they come from',
     assert.equal(last.status, 429);
 });
 
-test('history: wins and losses per setup, private to the account, visible to the master', async () => {
+test('entries recorded by hand stay private to the account, visible to the master, and can only be deleted', async () => {
     const [alice, bob, owner] = [await signIn('alice'), await signIn('bob'), await signIn('owner')];
     const saved = (await call('POST', '/api/setups', { cookie: alice, body: { setups: [setup('First'), setup('Second')] } })).json;
     assert.deepEqual(saved.map(s => [s.number, s.name]), [[1, 'First'], [2, 'Second']]);
-    const setupId = saved[0].id;
-
-    assert.equal((await call('POST', '/api/results', { cookie: alice, body: { arenaId: 1177796, setupId, outcome: 'loss' } })).status, 201);
-    assert.equal((await call('POST', '/api/results', { cookie: alice, body: { arenaId: 1177884, setupId, outcome: 'pending' } })).status, 201);
-    assert.equal((await call('POST', '/api/results', { cookie: alice, body: { arenaId: 1177884, setupId, outcome: 'win' } })).status, 409, 'one result per arena');
+    const { id: accountId } = await store.accountOf('100');
+    for (const [arenaId, outcome] of [[1177796, 'loss'], [1177884, 'pending']]) {
+        await db.query('INSERT INTO arena_results (account_id, setup_id, arena_id, outcome, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', [accountId, saved[0].id, arenaId, outcome, '2026-12-01', '2026-12-01']);
+    }
     const [pending] = (await call('GET', '/api/results', { cookie: alice })).json;
-    assert.equal((await call('PATCH', `/api/results/${pending.id}`, { cookie: alice, body: { outcome: 'win' } })).status, 200);
-    assert.deepEqual((await call('GET', '/api/results', { cookie: alice })).json.map(r => [r.arenaId, r.setup.number, r.outcome]), [[1177884, 1, 'win'], [1177796, 1, 'loss']]);
-    assert.equal((await call('DELETE', `/api/setups/${setupId}`, { cookie: alice })).status, 409, 'a setup with history stays');
+    assert.deepEqual([pending.arenaId, pending.setup.number, pending.outcome], [1177884, 1, 'pending']);
+    assert.equal((await call('DELETE', `/api/setups/${saved[0].id}`, { cookie: alice })).status, 409, 'a setup with history stays');
+    assert.equal((await call('POST', '/api/results', { cookie: alice, body: { arenaId: 5, setupId: saved[0].id, outcome: 'win' } })).status, 404, 'results are no longer typed in');
 
     // Bob can neither see nor touch Alice's data.
     assert.deepEqual((await call('GET', '/api/results', { cookie: bob })).json, []);
     assert.deepEqual((await call('GET', '/api/setups', { cookie: bob })).json, []);
-    assert.equal((await call('POST', '/api/results', { cookie: bob, body: { arenaId: 5, setupId, outcome: 'win' } })).status, 404);
-    assert.equal((await call('PATCH', `/api/results/${pending.id}`, { cookie: bob, body: { outcome: 'loss' } })).status, 404);
     assert.equal((await call('DELETE', `/api/results/${pending.id}`, { cookie: bob })).status, 404);
     assert.equal((await call('DELETE', `/api/setups/${saved[1].id}`, { cookie: bob })).status, 404);
     assert.equal((await call('GET', '/api/accounts', { cookie: bob })).status, 403);
 
     const accounts = (await call('GET', '/api/accounts', { cookie: owner })).json;
-    assert.deepEqual(accounts.map(a => [a.username, a.setups, a.wins, a.losses, a.pending]), [['alice', 2, 1, 1, 0], ['bob', 0, 0, 0, 0], ['owner', 0, 0, 0, 0]]);
+    assert.deepEqual(accounts.map(a => [a.username, a.setups]), [['alice', 2], ['bob', 0], ['owner', 0]]);
     assert.equal((await call('GET', `/api/accounts/${accounts[0].id}`, { cookie: owner })).json.length, 2);
     assert.equal((await call('GET', `/api/accounts/${accounts[0].id}`, { cookie: bob })).status, 403);
+    assert.equal((await call('DELETE', `/api/results/${pending.id}`, { cookie: alice })).status, 200);
 });
 
 test('pages: a final slash redirects, so relative links keep working', async () => {
@@ -173,7 +171,6 @@ test('invalid input is refused', async () => {
     for (const body of [{ setups: [] }, { setups: [setup('')] }, { setups: [setup('x', { arena: 'other' })] }, { setups: [setup('x', { data: { a: 'y'.repeat(9000) } })] }]) {
         assert.equal((await call('POST', '/api/setups', { cookie: bob, body })).status, 400);
     }
-    for (const arenaId of [0, -1, 1.5, '7', null]) assert.equal((await call('POST', '/api/results', { cookie: bob, body: { arenaId, setupId: 1, outcome: 'win' } })).status, 400);
 });
 
 test('recovery signs out every session; delete needs the login and erases everything', async () => {

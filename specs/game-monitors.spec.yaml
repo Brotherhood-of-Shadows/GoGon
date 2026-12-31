@@ -400,6 +400,7 @@ constraints:
   - "GuildConflicts attack-ping timing follows AC-MON-007: 15-minute quiet window after a ping; the enemy counts as stopped after more than 3 minutes without an incoming attack (2-minute attack cadence plus 1-minute polling)."
   - "The GuildConflicts ping mention is never hardcoded to a role ID; it is set in the notifications web panel (control-plane-v1:CTRL-TASK-008) and defaults to @everyone until then."
   - "Shoutbox, GameUpdates, GuildMessages polling interval: 300 seconds."
+  - "ArenaHistory polling interval: 600 seconds (specs/tasks/2026-12-arena-tracker.md)."
 
 dependencies:
   - domain: "auth-session"

@@ -28,6 +28,7 @@
       <a href="arena" data-page="none"><strong>No Moves arena</strong> Basic Attack every turn</a>
       <a href="arena?arena=moves" data-page="moves"><strong>With Moves arena</strong> One skill per turn</a>
       <a href="arena?arena=pvp" data-page="pvp"><strong>PvP</strong> Fights between players, with buffs</a>
+      <a href="history" data-page="history"><strong>Arena History</strong> Results of every player</a>
     </nav>
     <nav class="tab-nav" role="tablist">
       <button class="tab-button only-pvp" data-tab="pvpTab" role="tab" aria-selected="false">Beat a Player</button>
@@ -35,8 +36,6 @@
       <button class="tab-button" data-tab="builderTab" role="tab" aria-selected="false">Build My Own</button>
       <button class="tab-button" data-tab="savedTab" role="tab" aria-selected="false">Saved Setups<span class="only-arena"> &amp; 1v1 Sim</span> <span class="pill" id="savedCountPill">0</span></button>
       <button class="tab-button only-arena" data-tab="tournamentTab" role="tab" aria-selected="false">Tournament Meta (8–16P)</button>
-      <button class="tab-button only-arena" data-tab="historyTab" role="tab" aria-selected="false">Arena History <span class="pill" id="historyCountPill">0</span></button>
-      <button class="tab-button hidden only-arena" id="masterTabButton" data-tab="masterTab" role="tab" aria-selected="false">All Accounts</button>
       <button class="tab-button only-arena" data-tab="explorerTab" role="tab" aria-selected="false">Set Explorer</button>
       <button class="tab-button only-moves" data-tab="movesTab" role="tab" aria-selected="false">Arena Moves (21)</button>
     </nav>
@@ -462,33 +461,6 @@
       </div>
     </section>
 
-    <!-- ARENA HISTORY -->
-    <section id="historyTab" class="tab-panel">
-      <div class="card">
-        <h2>Record an arena</h2>
-        <form id="resultForm" class="item-form-grid">
-          <div class="form-group"><label for="resultArenaId">Arena ID</label><input type="number" id="resultArenaId" min="1" step="1" placeholder="1177796" required /></div>
-          <div class="form-group"><label for="resultSetup">Setup used</label><select id="resultSetup" required></select></div>
-          <div class="form-group"><label for="resultOutcome">Result</label><select id="resultOutcome"><option value="pending">Not known yet</option><option value="win">Win</option><option value="loss">Loss</option></select></div>
-          <div class="form-group align-end"><button type="submit" class="btn btn-primary full-width">Record</button></div>
-        </form>
-      </div>
-      <div class="card" id="historyView"></div>
-    </section>
-
-    <!-- ALL ACCOUNTS (master user) -->
-    <section id="masterTab" class="tab-panel">
-      <div class="card">
-        <h2>All accounts</h2>
-        <div class="filter-bar"><input type="search" id="accountSearch" placeholder="Login or Discord ID" aria-label="Login or Discord ID" /></div>
-        <div class="table-wrapper"><table class="data-table">
-          <thead><tr><th>Login</th><th>Discord ID</th><th>Registered</th><th>Setups</th><th>Win / loss</th><th></th></tr></thead>
-          <tbody id="accountsBody"></tbody>
-        </table></div>
-      </div>
-      <div class="card hidden" id="accountHistoryView"></div>
-    </section>
-
     <!-- TAB 5: SET EXPLORER -->
     <section id="explorerTab" class="tab-panel">
       <div class="card">
@@ -624,7 +596,6 @@
   <script src="engine.js"></script>
   <script src="pvp.js"></script>
   <script src="site.js"></script>
-  <script src="tracker.js"></script>
   <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -32,6 +32,9 @@ export const apiEndpoints = {
     potionBazaar: `${BASE_APP_URL}&cmd=potionbazaar`,
     bountyBoard: `${BASE_APP_URL}&cmd=bounty&subcmd=search`,
     arenaList: `${BASE_APP_URL}&cmd=arena&subcmd=view`, // Note: if type=0, arena is novice. type=1 are joinable.
+    arenaCompleted: `${BASE_APP_URL}&cmd=arena&subcmd=completed`, // The last 200 finished arenas
+    arenaResults: (arenaId) => `${BASE_APP_URL}&cmd=arena&subcmd=results&pvp_id=${arenaId}`, // Every fight of an arena; the last one is the final
+    arenaCombat: (combatId, arenaId) => `${BASE_APP_URL}&cmd=arena&subcmd=viewcombat&id=${combatId}&pvp_id=${arenaId}`, // One fight, turn by turn
 	joinArena: (arenaId) => `${BASE_INDEX_URL}cmd=arena&subcmd=dojoin&pvp_id=${arenaId}`,
 	viewArena: (arenaId) => `${BASE_INDEX_URL}cmd=arena&subcmd=join&pvp_id=${arenaId}`,
     templePrayers: `${BASE_APP_URL}&cmd=temple`,

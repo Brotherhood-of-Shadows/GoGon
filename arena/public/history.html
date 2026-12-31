@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Arena History | GoGon</title>
+  <link rel="icon" href="favicon.ico" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <nav class="site-nav" aria-label="GoGon"><a href="arena" aria-current="page">Arena</a><a href="chests">Chests</a><a href="guide">Guide</a></nav>
+    <div class="header-inner">
+      <div>
+        <h1>Arena History</h1>
+        <p class="subtitle">Who wins and who loses in every standard arena</p>
+      </div>
+      <div class="header-badges">
+        <span class="badge" id="accountBadge"></span>
+        <button id="logoutButton" class="btn btn-secondary btn-sm">Sign out</button>
+      </div>
+    </div>
+    <nav class="arena-switch" aria-label="Arena type">
+      <a href="arena" data-page="none"><strong>No Moves arena</strong> Basic Attack every turn</a>
+      <a href="arena?arena=moves" data-page="moves"><strong>With Moves arena</strong> One skill per turn</a>
+      <a href="arena?arena=pvp" data-page="pvp"><strong>PvP</strong> Fights between players, with buffs</a>
+      <a href="history" data-page="history" aria-current="page"><strong>Arena History</strong> Results of every player</a>
+    </nav>
+    <nav class="tab-nav" id="views" aria-label="Arena History">
+      <button type="button" class="tab-button" data-view="mine">My arenas</button>
+      <button type="button" class="tab-button" data-view="players">Players</button>
+      <button type="button" class="tab-button" data-view="arenas">All arenas</button>
+      <button type="button" class="tab-button" data-view="accounts" hidden>All accounts</button>
+    </nav>
+  </header>
+  <main class="container">
+    <p id="toastBanner" class="toast hidden" role="status"></p>
+    <form class="card tools tools-small" id="arenaType">
+      <label class="field"><span>Players</span><select name="players"><option value="">Any</option><option>8</option><option>16</option></select></label>
+      <label class="field"><span>Moves</span><select name="specials"><option value="">Any</option><option value="1">Yes</option><option value="0">No</option></select></label>
+      <label class="field"><span>Hell Forge</span><select name="hellforge"><option value="">Any</option><option value="1">Yes</option><option value="0">No</option></select></label>
+      <label class="field"><span>Epics</span><select name="epic"><option value="">Any</option><option value="1">Yes</option><option value="0">No</option></select></label>
+      <label class="field"><span>Max equip level from</span><input type="number" name="min" min="1" /></label>
+      <label class="field"><span>to</span><input type="number" name="max" min="1" /></label>
+    </form>
+    <section class="card" id="view">Loading…</section>
+    <p class="helper-note">New arenas appear within about 10 minutes after they end. Novice arenas (4 players) are left out.</p>
+  </main>
+  <dialog id="details" class="card picker" aria-labelledby="detailsTitle">
+    <div class="card-header-flex"><h2 id="detailsTitle"></h2><button type="button" id="detailsClose" class="btn btn-secondary btn-sm">Close</button></div>
+    <div id="detailsBody"></div>
+  </dialog>
+  <script src="moves.js"></script>
+  <script src="site.js"></script>
+  <script src="history.js"></script>
+</body>
+</html>

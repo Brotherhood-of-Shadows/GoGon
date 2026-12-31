@@ -9,7 +9,6 @@ import { SLOTS } from '../../arena/catalog.mjs';
 export const SESSION_MS = 14 * 24 * 3600_000;
 export const MAX_SETUPS = 300;
 const MAX_ROUTES = 200;
-export const OUTCOMES = Object.freeze(['pending', 'win', 'loss']);
 const USERNAME = /^[a-z0-9_-]{3,32}$/;
 
 /** A safe message for the user; code is invalid | exists | taken | missing | conflict. */
@@ -93,11 +92,18 @@ export function createArenaStore(db, { now = Date.now } = {}) {
             return token;
         },
         async session(token) {
-            const [row] = await db.query(`SELECT a.id, a.username, a.discord_user_id FROM arena_sessions s JOIN arena_accounts a ON a.id = s.account_id
+            const [row] = await db.query(`SELECT a.id, a.username, a.discord_user_id, a.player_id FROM arena_sessions s JOIN arena_accounts a ON a.id = s.account_id
                 WHERE s.token_hash = ? AND s.expires_at > ?`, [sha256(token), iso()]);
-            return row ? { id: Number(row.id), username: row.username, discordUserId: row.discord_user_id } : null;
+            return row ? { id: Number(row.id), username: row.username, discordUserId: row.discord_user_id, playerId: row.player_id === null ? null : Number(row.player_id) } : null;
         },
         signOut: token => db.query('DELETE FROM arena_sessions WHERE token_hash = ?', [sha256(token)]),
+
+        /** Links an account to a game player, whose fights are then stored turn by turn; null unlinks. */
+        async setPlayer(accountId, playerId) {
+            const [account] = await db.query('SELECT id FROM arena_accounts WHERE id = ?', [accountId]);
+            if (!account) throw new ArenaError('missing', 'Account not found.');
+            await db.query('UPDATE arena_accounts SET player_id = ? WHERE id = ?', [playerId, accountId]);
+        },
 
         async setups(accountId) {
             return (await db.query('SELECT id, number, arena, name, data, created_at FROM arena_setups WHERE account_id = ? ORDER BY number DESC', [accountId])).map(setupRow);
@@ -131,20 +137,17 @@ export function createArenaStore(db, { now = Date.now } = {}) {
                 .map(r => ({ id: Number(r.id), arenaId: Number(r.arena_id), outcome: r.outcome, createdAt: r.created_at,
                     setup: { id: Number(r.setup_id), number: Number(r.number), name: r.name, arena: r.arena, data: JSON.parse(r.data) } }));
         },
-        async addResult(accountId, { arenaId, setupId, outcome }) {
+        /** Notes which setup an account wore in a tracked arena of its player; the result comes from the arena. setupId null removes it. */
+        async chooseSetup(accountId, arenaId, setupId) {
+            if (setupId === null) return void await db.query('DELETE FROM arena_results WHERE account_id = ? AND arena_id = ?', [accountId, arenaId]);
             const [setup] = await db.query('SELECT id FROM arena_setups WHERE account_id = ? AND id = ?', [accountId, setupId]);
             if (!setup) throw new ArenaError('missing', 'Setup not found.');
-            try {
-                await db.query('INSERT INTO arena_results (account_id, setup_id, arena_id, outcome, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', [accountId, setupId, arenaId, outcome, iso(), iso()]);
-            } catch (error) {
-                if (isDuplicate(error)) throw new ArenaError('conflict', `Arena ${arenaId} is already in your history.`);
-                throw error;
-            }
-        },
-        async setOutcome(accountId, id, outcome) {
-            const [row] = await db.query('SELECT id FROM arena_results WHERE account_id = ? AND id = ?', [accountId, id]);
-            if (!row) throw new ArenaError('missing', 'Entry not found.');
-            await db.query('UPDATE arena_results SET outcome = ?, updated_at = ? WHERE id = ?', [outcome, iso(), id]);
+            const [arena] = await db.query(`SELECT t.winner_id, a.player_id FROM arena_accounts a JOIN arena_tournaments t ON t.id = ?
+                WHERE a.id = ? AND EXISTS (SELECT 1 FROM arena_combats c WHERE c.arena_id = t.id AND (c.attacker_id = a.player_id OR c.defender_id = a.player_id))`, [arenaId, accountId]);
+            if (!arena) throw new ArenaError('missing', 'Your player was not in that arena.');
+            await db.query(`INSERT INTO arena_results (account_id, setup_id, arena_id, outcome, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) AS new
+                ON DUPLICATE KEY UPDATE setup_id = new.setup_id, outcome = new.outcome, updated_at = new.updated_at`,
+                [accountId, setupId, arenaId, Number(arena.winner_id) === Number(arena.player_id) ? 'win' : 'loss', iso(), iso()]);
         },
         async deleteResult(accountId, id) {
             const { affectedRows } = await db.query('DELETE FROM arena_results WHERE account_id = ? AND id = ?', [accountId, id]);
@@ -184,17 +187,13 @@ export function createArenaStore(db, { now = Date.now } = {}) {
             if (!affectedRows) throw new ArenaError('missing', 'Route not found.');
         },
 
-        /** Every registered account with its totals, for the master user. */
+        /** Every registered account, for the master user. */
         async accounts() {
-            return (await db.query(`SELECT a.id, a.username, a.discord_user_id, a.created_at,
-                    (SELECT COUNT(*) FROM arena_setups s WHERE s.account_id = a.id) AS setups,
-                    SUM(CASE WHEN r.outcome = 'win' THEN 1 ELSE 0 END) AS wins,
-                    SUM(CASE WHEN r.outcome = 'loss' THEN 1 ELSE 0 END) AS losses,
-                    SUM(CASE WHEN r.outcome = 'pending' THEN 1 ELSE 0 END) AS pending
-                FROM arena_accounts a LEFT JOIN arena_results r ON r.account_id = a.id
-                GROUP BY a.id, a.username, a.discord_user_id, a.created_at ORDER BY a.username`))
-                .map(r => ({ id: Number(r.id), username: r.username, discordUserId: r.discord_user_id, createdAt: r.created_at,
-                    setups: Number(r.setups), wins: Number(r.wins), losses: Number(r.losses), pending: Number(r.pending) }));
+            return (await db.query(`SELECT a.id, a.username, a.discord_user_id, a.created_at, a.player_id, p.name AS player,
+                    (SELECT COUNT(*) FROM arena_setups s WHERE s.account_id = a.id) AS setups
+                FROM arena_accounts a LEFT JOIN arena_players p ON p.id = a.player_id ORDER BY a.username`))
+                .map(r => ({ id: Number(r.id), username: r.username, discordUserId: r.discord_user_id, createdAt: r.created_at, setups: Number(r.setups),
+                    playerId: r.player_id === null ? null : Number(r.player_id), player: r.player }));
         },
 
         /** Equippable catalog rows for buildArenaCatalog(). */

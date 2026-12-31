@@ -229,7 +229,7 @@ MySQL account and its own settings. Add to `.env`:
 ```dotenv
 COMPOSE_FILE=compose.yaml:compose.public.yaml
 GG_SITE_URL=https://<public address>/gogon/          # with the final slash
-GG_ARENA_MASTER_DISCORD_ID=<your Discord user ID>    # this account sees everyone's history
+GG_ARENA_MASTER_DISCORD_ID=<your Discord user ID>    # this account sees every account and can set its player ID
 ```
 
 If `.env` still has `GG_ARENA_URL`, replace that line: it is now `GG_SITE_URL`, and its path is `/gogon/`. After a

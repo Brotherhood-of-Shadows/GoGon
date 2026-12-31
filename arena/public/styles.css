@@ -644,7 +644,7 @@ select {
 [aria-busy="true"] #optimizerResultsContainer, [aria-busy="true"] .meta-table { opacity: 0.45; }
 /* Separate arenas */
 [data-arena="none"] :is(.only-moves, .only-pvp), [data-arena="moves"] :is(.only-none, .only-pvp), [data-arena="pvp"] :is(.only-none, .only-moves, .only-arena) { display: none !important; }
-.arena-switch { max-width: 1360px; margin: 0 auto 14px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.arena-switch { max-width: 1360px; margin: 0 auto 14px; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .arena-switch a { border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; color: var(--muted); text-decoration: none; font-size: 0.85rem; }
 .arena-switch a strong { display: block; font-size: 1rem; color: var(--text); }
 .arena-switch a:hover { border-color: var(--primary); }
@@ -868,3 +868,13 @@ label.step-name { cursor: pointer; }
 .profile { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin: 0; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
 .profile dt { color: var(--success); font-weight: 700; }
 .profile dd { margin: 0; }
+
+/* Arena History */
+.link-player { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+.link-player input[type="number"] { width: 150px; }
+.link-player .helper-note { flex-basis: 100%; margin: 0; }
+.fights, .fight-log { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 8px; }
+.fights li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.fight-log li { background: var(--surface-alt); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
+.fight-move { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.fight-move > span:nth-of-type(1) { flex: 1; }

@@ -9,7 +9,7 @@ const exportsByFile = {
     'SuperElite.js': ['checkSuperElites'], 'BountyBoard.js': ['checkBounties'], 'Crates.js': ['checkForCratesFound'],
     'Titans.js': ['checkForTitanNotifications'], 'Ladder.js': ['checkLadderReset'], 'Shoutbox.js': ['checkForShoutbox'],
     'GameUpdates.js': ['checkForUpdatesArchive'], 'Relics.js': ['checkRelics'], 'GuildConflicts.js': ['checkGuildConflicts'],
-    'GuildMessages.js': ['checkGuildMessages'], 'QoL.js': ['autoJoinAllGroups', 'checkAndSwapGear'],
+    'GuildMessages.js': ['checkGuildMessages'], 'ArenaHistory.js': ['checkArenas'], 'QoL.js': ['autoJoinAllGroups', 'checkAndSwapGear'],
 };
 for (const [file, fns] of Object.entries(exportsByFile)) {
     mock.module(new URL(`../../app_modules/${file}`, import.meta.url).href, { namedExports: Object.fromEntries(fns.map(f => [f, async () => {}])) });
